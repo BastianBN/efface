@@ -665,7 +665,7 @@ function setReplyTarget(record) {
 
 function closeOpenActionsRow() {
   if (state.openActionsRow) {
-    state.openActionsRow.classList.remove('is-actions-open');
+    state.openActionsRow.classList.remove('is-actions-open', 'is-actions-below');
     state.openActionsRow = null;
   }
 }
@@ -1174,6 +1174,9 @@ function appendMessage({ id, sender, text, replyTo = null }) {
     const alreadyOpen = state.openActionsRow === row;
     closeOpenActionsRow();
     if (!alreadyOpen) {
+      const listTop = el.messageList.getBoundingClientRect().top;
+      const bubbleTop = bubble.getBoundingClientRect().top;
+      row.classList.toggle('is-actions-below', bubbleTop - listTop < 56);
       row.classList.add('is-actions-open');
       state.openActionsRow = row;
     }
@@ -1764,9 +1767,7 @@ function setupMobileViewport() {
   const syncViewportHeight = () => {
     const wasNearBottom = isNearBottom();
     document.documentElement.style.setProperty('--app-height', `${Math.round(vv.height)}px`);
-    if (window.scrollY !== 0) {
-      window.scrollTo(0, 0);
-    }
+    document.documentElement.style.setProperty('--app-offset-top', `${Math.round(vv.offsetTop)}px`);
     if (wasNearBottom && (state.phase === 'chatting' || state.phase === 'ended')) {
       requestAnimationFrame(scrollToBottom);
     }
@@ -1774,6 +1775,7 @@ function setupMobileViewport() {
 
   vv.addEventListener('resize', syncViewportHeight);
   vv.addEventListener('scroll', syncViewportHeight);
+  window.addEventListener('resize', syncViewportHeight);
   syncViewportHeight();
 }
 
