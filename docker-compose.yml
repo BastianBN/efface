@@ -8,10 +8,15 @@ services:
     cap_drop:
       - ALL
     mem_limit: 256m
+    # Private admin metrics bound strictly to the VPS host loopback (accessible only via SSH tunnel)
+    ports:
+      - "127.0.0.1:9090:9090"
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3000
+      METRICS_HOST: 0.0.0.0
+      METRICS_PORT: "9090"
       TRUST_PROXY: "true"
       ENABLE_HSTS: "true"
       ALLOWED_ORIGINS: "https://${DOMAIN}"

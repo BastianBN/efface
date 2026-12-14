@@ -176,6 +176,18 @@ Within ~10 seconds, `https://your-domain.com` is live on PC and phone.
 - **`efface`**: non-root `node` user, `read_only: true` filesystem (kernel-enforced zero disk writes), `cap_drop: [ALL]`, `no-new-privileges: true`, `mem_limit: 256m`, private internal bridge network (port `3000` unreachable from outside).
 - **`caddy`**: automatic Let's Encrypt TLS + WebSocket proxying on ports `80`/`443`, with HTTP access logs off by default.
 
+### Viewing the Private Internal Metrics Dashboard (SSH Tunnel)
+
+`docker-compose.yml` binds Efface's internal RAM-only metrics dashboard exclusively to **`127.0.0.1:9090`** on the VPS host (never exposed to Caddy or the public internet).
+
+From your PC (PowerShell or terminal), open an SSH tunnel:
+
+```bash
+ssh -L 9090:127.0.0.1:9090 ubuntu@<YOUR_LIGHTSAIL_STATIC_IP>
+```
+
+Then open **`http://localhost:9090`** in your browser to view live connections, active chats, waiting queue, average chat duration, active country counts, RAM usage, and anti-spam stats—refreshing every 3 seconds with zero disk writes.
+
 ### Updating later
 
 ```bash

@@ -6,6 +6,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 
 import { detectCountry, extractClientIpForHashing } from './country.js';
 import { ChatMatcher } from './matcher.js';
+import { MetricsCollector, createMetricsServer } from './metrics.js';
 import {
   EphemeralIpGuard,
   TokenBucket,
@@ -60,6 +61,7 @@ export async function createAppServer(options = {}) {
   const unjoinedTimeoutMs = options.unjoinedTimeoutMs ?? 15_000;
   const rematchCooldownMs = options.rematchCooldownMs ?? 2500;
   const heartbeatMs = options.heartbeatMs ?? 25_000;
+  const enableMetricsServer = options.enableMetricsServer ?? Boolean(process.env.METRICS_PORT);
 
   // Preload static assets into memory once (tiny footprint, zero per-request disk I/O, no path traversal)
   const assetCache = new Map();
@@ -84,7 +86,16 @@ export async function createAppServer(options = {}) {
     // Fallback gracefully to unknown globe icon if flags directory is missing
   }
 
-  const matcher = new ChatMatcher({ rematchCooldownMs });
+  let metrics;
+  const matcher = new ChatMatcher({
+    rematchCooldownMs,
+    onMatch: () => metrics?.onMatch(),
+    onChatEnded: (durationMs) => metrics?.onChatEnded(durationMs),
+  });
+  metrics = new MetricsCollector(() => matcher.getDetailedStats());
+  metrics.startSampling();
+
+  const metricsServer = enableMetricsServer ? await createMetricsServer(metrics) : null;
   const ipGuard = new EphemeralIpGuard({
     maxConcurrentPerIp,
     maxHttpPerMinute: 180,
@@ -235,12 +246,14 @@ export async function createAppServer(options = {}) {
     }
 
     if (!isAllowedWebSocketOrigin(req, allowedOrigins)) {
+      metrics.onBlockedOrigin();
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
     }
 
     if (wss.clients.size >= maxTotalConnections) {
+      metrics.onBlockedUpgrade();
       socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -249,6 +262,7 @@ export async function createAppServer(options = {}) {
     const rawIp = extractClientIpForHashing(req, trustProxy);
     const upgradeCheck = ipGuard.checkUpgradeAllowed(rawIp);
     if (!upgradeCheck.ok) {
+      metrics.onBlockedUpgrade();
       const retryAfter = upgradeCheck.retryAfterSeconds || 10;
       socket.write(
         `HTTP/1.1 429 Too Many Requests\r\nRetry-After: ${retryAfter}\r\nConnection: close\r\n\r\n`
@@ -304,11 +318,13 @@ export async function createAppServer(options = {}) {
     };
 
     const clientId = matcher.register(meta.country, safeSend);
+    metrics.onConnect();
 
     // Close bot connections that open /ws and squat without ever joining
     const unjoinedTimer = setTimeout(() => {
       if (!hasJoined && !cleanedUp) {
         ipGuard.recordAbuseStrike(meta.ipKey, 1);
+        metrics.onBotDisconnect();
         ws.close(1008, 'Join timeout');
       }
     }, unjoinedTimeoutMs);
@@ -332,6 +348,7 @@ export async function createAppServer(options = {}) {
       // Strictly text-only JSON frames; binary frames are rejected immediately.
       if (isBinary) {
         ipGuard.recordAbuseStrike(meta.ipKey, 2);
+        metrics.onBotDisconnect();
         ws.close(1003, 'Text frames only');
         return;
       }
@@ -342,6 +359,7 @@ export async function createAppServer(options = {}) {
         invalidFrames += 1;
         if (invalidFrames >= 5) {
           ipGuard.recordAbuseStrike(meta.ipKey, 2);
+          metrics.onBotDisconnect();
           ws.close(1008, 'Invalid protocol frames');
         }
         return;
@@ -360,9 +378,11 @@ export async function createAppServer(options = {}) {
           clearTimeout(unjoinedTimer);
           if (!actionBucket.take(1, now)) {
             actionLimitHits += 1;
+            metrics.onRateLimited('action');
             safeSend({ type: 'rate_limited', scope: 'action', retryAfterMs: 2500 });
             if (actionLimitHits >= 6) {
               ipGuard.recordAbuseStrike(meta.ipKey, 2, now);
+              metrics.onBotDisconnect();
               ws.close(1008, 'Action rate limit exceeded');
             }
             return;
@@ -375,17 +395,21 @@ export async function createAppServer(options = {}) {
           clearTimeout(unjoinedTimer);
           if (!actionBucket.take(1, now)) {
             actionLimitHits += 1;
+            metrics.onRateLimited('action');
             safeSend({ type: 'rate_limited', scope: 'action', retryAfterMs: 2500 });
             if (actionLimitHits >= 6) {
               ipGuard.recordAbuseStrike(meta.ipKey, 2, now);
+              metrics.onBotDisconnect();
               ws.close(1008, 'Action rate limit exceeded');
             }
             return;
           }
+          metrics.onSkip();
           matcher.skip(clientId, now);
           break;
 
         case 'leave':
+          metrics.onLeave();
           matcher.leave(clientId, now);
           break;
 
@@ -396,6 +420,7 @@ export async function createAppServer(options = {}) {
         case 'msg':
           if (now < msgCooldownUntil) {
             msgLimitHits += 1;
+            metrics.onRateLimited('msg');
             safeSend({
               type: 'rate_limited',
               scope: 'msg',
@@ -403,12 +428,14 @@ export async function createAppServer(options = {}) {
             });
             if (msgLimitHits >= 8) {
               ipGuard.recordAbuseStrike(meta.ipKey, 3, now);
+              metrics.onBotDisconnect();
               ws.close(1008, 'Message spam detected');
             }
             return;
           }
           if (!msgBucket.take(1, now)) {
             msgLimitHits += 1;
+            metrics.onRateLimited('msg');
             if (msgLimitHits >= 3) {
               msgCooldownUntil = now + 4000;
               ipGuard.recordAbuseStrike(meta.ipKey, 1, now);
@@ -420,12 +447,15 @@ export async function createAppServer(options = {}) {
             });
             if (msgLimitHits >= 8) {
               ipGuard.recordAbuseStrike(meta.ipKey, 3, now);
+              metrics.onBotDisconnect();
               ws.close(1008, 'Message rate limit exceeded');
             }
             return;
           }
           msgLimitHits = Math.max(0, msgLimitHits - 1);
-          matcher.relayMessage(clientId, frame);
+          if (matcher.relayMessage(clientId, frame)) {
+            metrics.onMessageRelayed();
+          }
           break;
 
         case 'typing':
@@ -464,15 +494,19 @@ export async function createAppServer(options = {}) {
 
   async function close() {
     clearInterval(heartbeatInterval);
+    metrics.stop();
     matcher.dispose();
     for (const ws of wss.clients) {
       ws.terminate();
     }
     await new Promise((resolve) => wss.close(resolve));
     await new Promise((resolve) => server.close(resolve));
+    if (metricsServer && metricsServer.listening) {
+      await new Promise((resolve) => metricsServer.close(resolve));
+    }
   }
 
-  return { server, wss, matcher, close };
+  return { server, wss, matcher, metrics, metricsServer, close };
 }
 
 const isMainModule =
@@ -481,12 +515,20 @@ const isMainModule =
 if (isMainModule) {
   const port = Number(process.env.PORT || 3000);
   const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+  const metricsPort = process.env.METRICS_PORT ? Number(process.env.METRICS_PORT) : null;
+  const metricsHost = process.env.METRICS_HOST || '127.0.0.1';
 
-  const app = await createAppServer();
+  const app = await createAppServer({ enableMetricsServer: Boolean(metricsPort) });
 
   app.server.listen(port, host, () => {
     console.log(`Efface listening on http://${host}:${port} (ephemeral zero-persistence mode)`);
   });
+
+  if (app.metricsServer && metricsPort) {
+    app.metricsServer.listen(metricsPort, metricsHost, () => {
+      console.log(`Efface internal metrics on http://${metricsHost}:${metricsPort} (private loopback/tunnel only)`);
+    });
+  }
 
   const shutdown = async () => {
     await app.close();

@@ -554,4 +554,60 @@ describe('HTTP & WebSocket integration', () => {
       await app.close();
     }
   });
+
+  it('tracks anonymous aggregate metrics and serves the private metrics dashboard', async () => {
+    const app = await createAppServer({
+      isProduction: false,
+      allowDevOverride: true,
+      enableMetricsServer: true,
+    });
+
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    await new Promise((resolve) => app.metricsServer.listen(0, '127.0.0.1', resolve));
+    const { port } = app.server.address();
+    const { port: metricsPort } = app.metricsServer.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const wsBase = `ws://127.0.0.1:${port}`;
+    const metricsBase = `http://127.0.0.1:${metricsPort}`;
+
+    try {
+      const dashRes = await fetch(`${metricsBase}/`);
+      assert.equal(dashRes.status, 200);
+      assert.ok((await dashRes.text()).includes('Efface Internal Metrics'));
+      assert.ok(dashRes.headers.get('cache-control').includes('no-store'));
+
+      const a = await createWsClient(`${wsBase}/ws?country=FR`, baseUrl);
+      const b = await createWsClient(`${wsBase}/ws?country=JP`, baseUrl);
+      await a.nextMessage(); // hello
+      await b.nextMessage(); // hello
+
+      a.send({ type: 'join' });
+      await a.nextMessage(); // waiting
+      b.send({ type: 'join' });
+      await b.nextMessage(); // waiting
+      await a.nextMessage(); // matched
+      await b.nextMessage(); // matched
+
+      const iv = Buffer.alloc(12, 1).toString('base64');
+      const ct = Buffer.alloc(32, 2).toString('base64');
+      a.send({ type: 'msg', seq: 1, iv, ct });
+      await b.nextMessage(); // msg
+
+      const snapRes = await fetch(`${metricsBase}/api/metrics`);
+      assert.equal(snapRes.status, 200);
+      const snap = await snapRes.json();
+
+      assert.equal(snap.live.connected, 2);
+      assert.equal(snap.live.activeRooms, 1);
+      assert.equal(snap.live.countries.FR, 1);
+      assert.equal(snap.live.countries.JP, 1);
+      assert.equal(snap.totals.matches, 1);
+      assert.equal(snap.totals.messagesRelayed, 1);
+
+      a.ws.close();
+      b.ws.close();
+    } finally {
+      await app.close();
+    }
+  });
 });

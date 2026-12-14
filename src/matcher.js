@@ -5,8 +5,10 @@ import crypto from 'node:crypto';
  * Holds zero chat history, zero IP addresses, and discards all references on disconnect/skip.
  */
 export class ChatMatcher {
-  constructor({ rematchCooldownMs = 2500 } = {}) {
+  constructor({ rematchCooldownMs = 2500, onMatch = null, onChatEnded = null } = {}) {
     this.rematchCooldownMs = rematchCooldownMs;
+    this.onMatch = onMatch;
+    this.onChatEnded = onChatEnded;
     this.clients = new Map(); // id -> client record
     this.queue = []; // array of client ids waiting to be paired
     this.cooldownTimers = new Map(); // client id -> timeout handle
@@ -21,6 +23,7 @@ export class ChatMatcher {
       state: 'idle', // 'idle' | 'waiting' | 'chatting'
       partnerId: null,
       roomRole: null,
+      roomStartedAt: 0,
       keySentInRoom: false,
       lastPartnerId: null,
       lastPartnerEndedAt: 0,
@@ -138,6 +141,31 @@ export class ChatMatcher {
     };
   }
 
+  getDetailedStats() {
+    let waiting = 0;
+    let chatting = 0;
+    let idle = 0;
+    const countries = {};
+
+    for (const client of this.clients.values()) {
+      if (client.state === 'waiting') waiting += 1;
+      else if (client.state === 'chatting') chatting += 1;
+      else idle += 1;
+
+      const code = client.country?.code || 'XX';
+      countries[code] = (countries[code] || 0) + 1;
+    }
+
+    return {
+      connected: this.clients.size,
+      waiting,
+      chatting,
+      activeRooms: Math.floor(chatting / 2),
+      idle,
+      countries,
+    };
+  }
+
   dispose() {
     for (const timer of this.cooldownTimers.values()) {
       clearTimeout(timer);
@@ -213,15 +241,18 @@ export class ChatMatcher {
 
   #pair(a, b) {
     const salt = crypto.randomBytes(16).toString('base64');
+    const startedAt = Date.now();
 
     a.state = 'chatting';
     a.partnerId = b.id;
     a.roomRole = 'a';
+    a.roomStartedAt = startedAt;
     a.keySentInRoom = false;
 
     b.state = 'chatting';
     b.partnerId = a.id;
     b.roomRole = 'b';
+    b.roomStartedAt = startedAt;
     b.keySentInRoom = false;
 
     a.send({
@@ -237,12 +268,18 @@ export class ChatMatcher {
       salt,
       peerCountry: a.country,
     });
+
+    if (typeof this.onMatch === 'function') {
+      this.onMatch();
+    }
   }
 
   #endPair(initiator, reasonForPartner, now = Date.now()) {
     const partnerId = initiator.partnerId;
+    const durationMs = initiator.roomStartedAt > 0 ? Math.max(0, now - initiator.roomStartedAt) : 0;
     initiator.partnerId = null;
     initiator.roomRole = null;
+    initiator.roomStartedAt = 0;
     initiator.keySentInRoom = false;
     initiator.state = 'idle';
 
@@ -255,11 +292,16 @@ export class ChatMatcher {
     if (partner && partner.partnerId === initiator.id) {
       partner.partnerId = null;
       partner.roomRole = null;
+      partner.roomStartedAt = 0;
       partner.keySentInRoom = false;
       partner.state = 'idle';
       partner.lastPartnerId = initiator.id;
       partner.lastPartnerEndedAt = now;
       partner.send({ type: reasonForPartner });
+    }
+
+    if (typeof this.onChatEnded === 'function') {
+      this.onChatEnded(durationMs);
     }
   }
 

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <title>Efface — Internal Metrics</title>
+  <link rel="stylesheet" href="/metrics.css">
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <div class="header-left">
+        <span class="live-dot" id="live-dot" aria-hidden="true"></span>
+        <h1>Efface Internal Metrics</h1>
+        <span class="badge">RAM-only · Anonymous</span>
+      </div>
+      <div class="header-right">
+        <span id="meta-uptime" class="meta-chip">Uptime: --</span>
+        <span id="meta-ram" class="meta-chip">RAM: --</span>
+        <div class="seg" role="group" aria-label="Chart range">
+          <button type="button" class="seg-btn is-active" data-range="fine">15m</button>
+          <button type="button" class="seg-btn" data-range="coarse">24h</button>
+        </div>
+        <button id="btn-pause" type="button" class="action-btn">Pause</button>
+      </div>
+    </header>
+
+    <section class="kpi-grid" aria-label="Live summary">
+      <article class="card kpi">
+        <span class="kpi-label">Connected now</span>
+        <strong id="kpi-connected" class="kpi-value">0</strong>
+        <span id="kpi-connected-sub" class="kpi-sub">Peak: 0</span>
+      </article>
+      <article class="card kpi">
+        <span class="kpi-label">Active chats</span>
+        <strong id="kpi-rooms" class="kpi-value">0</strong>
+        <span id="kpi-rooms-sub" class="kpi-sub">0 people chatting</span>
+      </article>
+      <article class="card kpi">
+        <span class="kpi-label">Waiting in queue</span>
+        <strong id="kpi-waiting" class="kpi-value">0</strong>
+        <span id="kpi-idle-sub" class="kpi-sub">0 idle</span>
+      </article>
+      <article class="card kpi">
+        <span class="kpi-label">Average chat length</span>
+        <strong id="kpi-avg-dur" class="kpi-value">0s</strong>
+        <span id="kpi-matches-sub" class="kpi-sub">0 matches total</span>
+      </article>
+    </section>
+
+    <section class="card chart-card" aria-label="Traffic over time">
+      <div class="card-head">
+        <h2 id="chart-title">Connections &amp; Active Chats (last 15 min)</h2>
+        <div class="legend">
+          <span class="legend-item"><i class="swatch swatch-conn"></i>Connected</span>
+          <span class="legend-item"><i class="swatch swatch-rooms"></i>Active chats</span>
+          <span class="legend-item"><i class="swatch swatch-wait"></i>Waiting</span>
+        </div>
+      </div>
+      <div id="chart-wrap" class="chart-wrap"></div>
+    </section>
+
+    <section class="two-col">
+      <article class="card">
+        <div class="card-head">
+          <h2>Active countries (live counts)</h2>
+          <span id="country-total" class="muted">0 active</span>
+        </div>
+        <div id="country-list" class="bar-list">
+          <p class="empty">No active connections right now.</p>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Totals &amp; Anti-Spam (since boot)</h2>
+          <span id="last-updated" class="muted">--</span>
+        </div>
+        <dl class="stat-list">
+          <div><dt>Total connections</dt><dd id="tot-conns">0</dd></div>
+          <div><dt>Total matches</dt><dd id="tot-matches">0</dd></div>
+          <div><dt>Total skips</dt><dd id="tot-skips">0</dd></div>
+          <div><dt>Encrypted frames relayed</dt><dd id="tot-msgs">0</dd></div>
+          <div><dt>Blocked upgrade bursts (429)</dt><dd id="sec-burst" class="warn">0</dd></div>
+          <div><dt>Bot / policy disconnects</dt><dd id="sec-bots" class="warn">0</dd></div>
+          <div><dt>Message rate-limit hits</dt><dd id="sec-msg-rl">0</dd></div>
+          <div><dt>Skip/join rate-limit hits</dt><dd id="sec-act-rl">0</dd></div>
+          <div><dt>Blocked cross-origin WS (403)</dt><dd id="sec-origins" class="warn">0</dd></div>
+        </dl>
+      </article>
+    </section>
+  </div>
+
+  <script type="module" src="/metrics.js"></script>
+</body>
+</html>

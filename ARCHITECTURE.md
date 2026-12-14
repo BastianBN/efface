@@ -82,6 +82,10 @@ Entry point (`createAppServer()` exported for tests, auto-started when run direc
   - `relayMessage(clientId, frame)`: Forwards `{ type: 'msg', seq, iv, ct }` blindly to the paired partner without inspecting or storing anything.
   - `skip()` / `leave()` / `unregister()`: Immediately severs the room pointers and notifies the partner with `{ type: 'partner_left' }` without dropping the partner's WebSocket.
 
+#### `src/metrics.js` & `src/admin/` — Private RAM-Only Internal Metrics
+- `MetricsCollector`: Tracks strictly anonymous aggregate counts in volatile memory (`connected`, `waiting`, `activeRooms`, `countries`, cumulative matches/skips/relayed frames, average chat length, anti-spam blocks, Node RSS/heap RAM) plus 15-minute (10s) and 24-hour (60s) ring buffers (~80 KB RAM, zero disk writes).
+- `createMetricsServer(collector)`: Serves the private live SVG dashboard (`src/admin/metrics.html`, `metrics.css`, `metrics.js`) and `/api/metrics` JSON strictly on loopback (`127.0.0.1:9090` on the VPS host via Docker port bind), accessible only through an SSH tunnel.
+
 ---
 
 ### Frontend (`public/`)
