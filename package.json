@@ -2,7 +2,7 @@
   "name": "efface",
   "version": "1.0.0",
   "description": "Simple, end-to-end encrypted, zero-persistence text chat between two strangers.",
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "main": "src/server.js",
   "engines": {
