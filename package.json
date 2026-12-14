@@ -1,0 +1,20 @@
+{
+  "name": "passby",
+  "version": "1.0.0",
+  "description": "Simple, end-to-end encrypted, zero-persistence text chat between two strangers.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/passby.test.js"
+  },
+  "dependencies": {
+    "country-flag-icons": "^1.6.20",
+    "ip2country": "^1.1.0",
+    "ws": "^8.18.0"
+  }
+}

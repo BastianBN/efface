@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <title>Passby — Ephemeral text chat</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="horizon-backdrop" aria-hidden="true"></div>
+
+  <main class="shell" aria-label="Passby text chat">
+
+    <!-- Landing View -->
+    <section id="view-landing" class="view view-landing" aria-labelledby="landing-title">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-name">Passby</span>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="security-pill" title="Messages are encrypted in your browser and never stored on the server.">
+            <svg class="icon-lock" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path d="M4.5 7V5a3.5 3.5 0 1 1 7 0v2h.75c.69 0 1.25.56 1.25 1.25v5c0 .69-.56 1.25-1.25 1.25h-8.5c-.69 0-1.25-.56-1.25-1.25v-5C2.5 7.56 3.06 7 3.75 7H4.5Zm1.5 0h4V5a2 2 0 1 0-4 0v2Z" fill="currentColor"/>
+            </svg>
+            <span class="security-pill-text">Encrypted</span>
+          </div>
+
+          <button class="btn btn-icon btn-theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
+            <svg class="icon-theme-sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" hidden>
+              <path d="M10 3a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1A.75.75 0 0 1 10 3Zm0 11.5a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1a.75.75 0 0 1 .75-.75ZM4.75 10a.75.75 0 0 1-.75.75H3a.75.75 0 0 1 0-1.5h1a.75.75 0 0 1 .75.75Zm12.25 0a.75.75 0 0 1-.75.75h-1a.75.75 0 0 1 0-1.5h1a.75.75 0 0 1 .75.75ZM6.29 6.29a.75.75 0 0 1-1.06 0l-.71-.7a.75.75 0 1 1 1.06-1.07l.71.71a.75.75 0 0 1 0 1.06Zm9.19 9.19a.75.75 0 0 1-1.06 0l-.71-.71a.75.75 0 1 1 1.06-1.06l.71.71a.75.75 0 0 1 0 1.06Zm-1.77-9.19a.75.75 0 0 1 0-1.06l.71-.71a.75.75 0 0 1 1.06 1.06l-.71.71a.75.75 0 0 1-1.06 0Zm-9.19 9.19a.75.75 0 0 1 0-1.06l.71-.71a.75.75 0 1 1 1.06 1.06l-.71.71a.75.75 0 0 1-1.06 0ZM10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" fill="currentColor"/>
+            </svg>
+            <svg class="icon-theme-moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a.75.75 0 0 0-.96-.94A7.5 7.5 0 1 0 17.14 13.56a.75.75 0 0 0-.94-.96Z" fill="currentColor"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="landing-body">
+        <h1 id="landing-title" class="landing-title">Talk to one stranger, in plain text.</h1>
+        <p class="landing-lead">
+          Only your country is shared. Messages are encrypted in your browser and erased the moment either of you leaves.
+        </p>
+
+        <div id="insecure-banner" class="notice-banner" role="alert" hidden>
+          Open this site over HTTPS or localhost so browser encryption can run.
+        </div>
+
+        <div id="landing-error" class="notice-banner" role="alert" hidden></div>
+
+        <div class="landing-actions">
+          <button id="btn-start" class="btn btn-primary btn-cta" type="button">Start chatting</button>
+
+          <div class="self-country" aria-live="polite">
+            <span class="country-pill" id="self-country-stamp">
+              <img id="self-country-flag" class="country-flag" src="/flags/XX.svg" alt="" width="24" height="16">
+              <span id="self-country-name" class="country-name">Detecting...</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <footer class="landing-footer">
+        <p class="footer-note">Text only. No accounts, no history, no cookies.</p>
+        <a class="footer-link" href="/privacy">How your data is used</a>
+      </footer>
+    </section>
+
+    <!-- Waiting View -->
+    <section id="view-waiting" class="view view-waiting" aria-live="polite" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-name">Passby</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-icon btn-theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
+            <svg class="icon-theme-sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" hidden>
+              <path d="M10 3a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1A.75.75 0 0 1 10 3Zm0 11.5a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1a.75.75 0 0 1 .75-.75ZM4.75 10a.75.75 0 0 1-.75.75H3a.75.75 0 0 1 0-1.5h1a.75.75 0 0 1 .75.75Zm12.25 0a.75.75 0 0 1-.75.75h-1a.75.75 0 0 1 0-1.5h1a.75.75 0 0 1 .75.75ZM6.29 6.29a.75.75 0 0 1-1.06 0l-.71-.7a.75.75 0 1 1 1.06-1.07l.71.71a.75.75 0 0 1 0 1.06Zm9.19 9.19a.75.75 0 0 1-1.06 0l-.71-.71a.75.75 0 1 1 1.06-1.06l.71.71a.75.75 0 0 1 0 1.06Zm-1.77-9.19a.75.75 0 0 1 0-1.06l.71-.71a.75.75 0 0 1 1.06 1.06l-.71.71a.75.75 0 0 1-1.06 0Zm-9.19 9.19a.75.75 0 0 1 0-1.06l.71-.71a.75.75 0 1 1 1.06 1.06l-.71.71a.75.75 0 0 1-1.06 0ZM10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" fill="currentColor"/>
+            </svg>
+            <svg class="icon-theme-moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a.75.75 0 0 0-.96-.94A7.5 7.5 0 1 0 17.14 13.56a.75.75 0 0 0-.94-.96Z" fill="currentColor"/>
+            </svg>
+          </button>
+          <button class="btn btn-icon btn-sound-toggle" type="button" aria-label="Mute notification sound" aria-pressed="true" title="Notification sound on">
+            <svg class="icon-sound-on" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path d="M9.5 4.2 5.6 7.5H3a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h2.6l3.9 3.3a.6.6 0 0 0 1-.46V4.66a.6.6 0 0 0-1-.46Zm3.6 2.5a.75.75 0 0 1 1.06.05 5 5 0 0 1 0 6.5.75.75 0 1 1-1.11-1.01 3.5 3.5 0 0 0 0-4.48.75.75 0 0 1 .05-1.06Zm2.2-2.1a.75.75 0 0 1 1.06.04 8 8 0 0 1 0 10.72.75.75 0 1 1-1.1-1.02 6.5 6.5 0 0 0 0-8.68.75.75 0 0 1 .04-1.06Z" fill="currentColor"/>
+            </svg>
+            <svg class="icon-sound-off" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" hidden>
+              <path d="M9.5 4.2 5.6 7.5H3a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h2.6l3.9 3.3a.6.6 0 0 0 1-.46V4.66a.6.6 0 0 0-1-.46Zm3.22 3.52a.75.75 0 0 1 1.06 0L15.5 9.44l1.72-1.72a.75.75 0 1 1 1.06 1.06L16.56 10.5l1.72 1.72a.75.75 0 1 1-1.06 1.06L15.5 11.56l-1.72 1.72a.75.75 0 1 1-1.06-1.06l1.72-1.72-1.72-1.72a.75.75 0 0 1 0-1.06Z" fill="currentColor"/>
+            </svg>
+          </button>
+          <button id="btn-cancel-wait" class="btn btn-ghost" type="button">Cancel</button>
+        </div>
+      </header>
+
+      <div class="waiting-body">
+        <div class="horizon-beacon" aria-hidden="true">
+          <span class="beacon-ring beacon-ring-1"></span>
+          <span class="beacon-ring beacon-ring-2"></span>
+          <span class="beacon-core"></span>
+        </div>
+        <h2 id="waiting-title" class="waiting-title">Looking for someone</h2>
+        <p id="waiting-sub" class="waiting-sub">You will be paired as soon as another person joins.</p>
+        <div class="self-country self-country-wait">
+          <span class="self-country-label">Shared with them</span>
+          <span id="wait-country-stamp" class="country-pill">
+            <img id="wait-country-flag" class="country-flag" src="/flags/XX.svg" alt="" width="24" height="16">
+            <span id="wait-country-name" class="country-name">Detecting...</span>
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Active Chat View -->
+    <section id="view-chat" class="view view-chat" hidden>
+      <header class="topbar topbar-chat">
+        <div class="peer-meta">
+          <span id="peer-country-stamp" class="country-stamp country-stamp-peer">
+            <img id="peer-country-flag" class="country-flag" src="/flags/XX.svg" alt="" width="24" height="16">
+            <span id="peer-country-name" class="country-name">Unknown location</span>
+          </span>
+          <span id="chat-enc-status" class="enc-status" title="End-to-end encrypted with an ephemeral browser key discarded when you leave.">
+            <span class="enc-dot" aria-hidden="true"></span>
+            <span id="chat-enc-label">Securing...</span>
+          </span>
+        </div>
+
+        <div class="chat-controls">
+          <button class="btn btn-icon btn-theme-toggle hide-mobile-chat" type="button" aria-label="Switch color theme" title="Switch color theme">
+            <svg class="icon-theme-sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" hidden>
+              <path d="M10 3a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1A.75.75 0 0 1 10 3Zm0 11.5a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1a.75.75 0 0 1 .75-.75ZM4.75 10a.75.75 0 0 1-.75.75H3a.75.75 0 0 1 0-1.5h1a.75.75 0 0 1 .75.75Zm12.25 0a.75.75 0 0 1-.75.75h-1a.75.75 0 0 1 0-1.5h1a.75.75 0 0 1 .75.75ZM6.29 6.29a.75.75 0 0 1-1.06 0l-.71-.7a.75.75 0 1 1 1.06-1.07l.71.71a.75.75 0 0 1 0 1.06Zm9.19 9.19a.75.75 0 0 1-1.06 0l-.71-.71a.75.75 0 1 1 1.06-1.06l.71.71a.75.75 0 0 1 0 1.06Zm-1.77-9.19a.75.75 0 0 1 0-1.06l.71-.71a.75.75 0 0 1 1.06 1.06l-.71.71a.75.75 0 0 1-1.06 0Zm-9.19 9.19a.75.75 0 0 1 0-1.06l.71-.71a.75.75 0 1 1 1.06 1.06l-.71.71a.75.75 0 0 1-1.06 0ZM10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" fill="currentColor"/>
+            </svg>
+            <svg class="icon-theme-moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a.75.75 0 0 0-.96-.94A7.5 7.5 0 1 0 17.14 13.56a.75.75 0 0 0-.94-.96Z" fill="currentColor"/>
+            </svg>
+          </button>
+          <button class="btn btn-icon btn-sound-toggle" type="button" aria-label="Mute notification sound" aria-pressed="true" title="Notification sound on">
+            <svg class="icon-sound-on" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path d="M9.5 4.2 5.6 7.5H3a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h2.6l3.9 3.3a.6.6 0 0 0 1-.46V4.66a.6.6 0 0 0-1-.46Zm3.6 2.5a.75.75 0 0 1 1.06.05 5 5 0 0 1 0 6.5.75.75 0 1 1-1.11-1.01 3.5 3.5 0 0 0 0-4.48.75.75 0 0 1 .05-1.06Zm2.2-2.1a.75.75 0 0 1 1.06.04 8 8 0 0 1 0 10.72.75.75 0 1 1-1.1-1.02 6.5 6.5 0 0 0 0-8.68.75.75 0 0 1 .04-1.06Z" fill="currentColor"/>
+            </svg>
+            <svg class="icon-sound-off" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" hidden>
+              <path d="M9.5 4.2 5.6 7.5H3a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h2.6l3.9 3.3a.6.6 0 0 0 1-.46V4.66a.6.6 0 0 0-1-.46Zm3.22 3.52a.75.75 0 0 1 1.06 0L15.5 9.44l1.72-1.72a.75.75 0 1 1 1.06 1.06L16.56 10.5l1.72 1.72a.75.75 0 1 1-1.06 1.06L15.5 11.56l-1.72 1.72a.75.75 0 1 1-1.06-1.06l1.72-1.72-1.72-1.72a.75.75 0 0 1 0-1.06Z" fill="currentColor"/>
+            </svg>
+          </button>
+          <button id="btn-skip" class="btn btn-secondary" type="button" title="Press Esc twice to skip">
+            <span id="btn-skip-label">Skip</span>
+            <kbd class="keycap" aria-hidden="true">Esc</kbd>
+          </button>
+          <button id="btn-leave" class="btn btn-ghost" type="button">Leave</button>
+        </div>
+      </header>
+
+      <div class="message-stage">
+        <div id="message-list" class="message-list" role="log" aria-live="polite" aria-relevant="additions" tabindex="0"></div>
+        <button id="btn-scroll-bottom" class="scroll-pill" type="button" hidden>New messages</button>
+      </div>
+
+      <div class="chat-status-strip">
+        <span id="typing-indicator" class="typing-indicator" hidden>Stranger is typing...</span>
+        <span id="chat-feedback" class="chat-feedback" role="status" aria-live="polite" hidden></span>
+      </div>
+
+      <form id="composer-form" class="composer" autocomplete="off">
+        <label class="sr-only" for="message-input">Message</label>
+        <textarea
+          id="message-input"
+          class="composer-input"
+          rows="1"
+          maxlength="1000"
+          placeholder="Write a message..."
+          autocomplete="off"
+          autocorrect="off"
+          data-lpignore="true"
+          disabled
+        ></textarea>
+        <div class="composer-right">
+          <span id="char-count" class="char-count" aria-live="off" hidden>0/1000</span>
+          <button id="btn-send" class="btn btn-primary btn-send" type="submit" disabled>Send</button>
+        </div>
+      </form>
+    </section>
+
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

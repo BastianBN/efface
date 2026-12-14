@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <title>How your data is used — Passby</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="horizon-backdrop" aria-hidden="true"></div>
+
+  <main class="shell shell-doc" aria-label="How Passby handles your data">
+    <header class="topbar">
+      <a class="brand brand-link" href="/">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Passby</span>
+      </a>
+
+      <div class="topbar-actions">
+        <button class="btn btn-icon btn-theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
+          <svg class="icon-theme-sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" hidden>
+            <path d="M10 3a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1A.75.75 0 0 1 10 3Zm0 11.5a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1a.75.75 0 0 1 .75-.75ZM4.75 10a.75.75 0 0 1-.75.75H3a.75.75 0 0 1 0-1.5h1a.75.75 0 0 1 .75.75Zm12.25 0a.75.75 0 0 1-.75.75h-1a.75.75 0 0 1 0-1.5h1a.75.75 0 0 1 .75.75ZM6.29 6.29a.75.75 0 0 1-1.06 0l-.71-.7a.75.75 0 1 1 1.06-1.07l.71.71a.75.75 0 0 1 0 1.06Zm9.19 9.19a.75.75 0 0 1-1.06 0l-.71-.71a.75.75 0 1 1 1.06-1.06l.71.71a.75.75 0 0 1 0 1.06Zm-1.77-9.19a.75.75 0 0 1 0-1.06l.71-.71a.75.75 0 0 1 1.06 1.06l-.71.71a.75.75 0 0 1-1.06 0Zm-9.19 9.19a.75.75 0 0 1 0-1.06l.71-.71a.75.75 0 1 1 1.06 1.06l-.71.71a.75.75 0 0 1-1.06 0ZM10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" fill="currentColor"/>
+          </svg>
+          <svg class="icon-theme-moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+            <path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a.75.75 0 0 0-.96-.94A7.5 7.5 0 1 0 17.14 13.56a.75.75 0 0 0-.94-.96Z" fill="currentColor"/>
+          </svg>
+        </button>
+        <a class="btn btn-secondary" href="/">Back to chat</a>
+      </div>
+    </header>
+
+    <article class="doc-body">
+      <header class="doc-intro">
+        <h1 class="doc-title">How your data is used</h1>
+        <p class="doc-lead">
+          Passby has no database, no accounts, and no chat logs. Every piece of information below is handled strictly in volatile memory (RAM) to connect two strangers and disappears as soon as it is no longer needed.
+        </p>
+      </header>
+
+      <section class="doc-summary" aria-label="Data lifecycle summary">
+        <div class="doc-grid">
+          <div class="doc-card">
+            <h2 class="doc-card-title">IP address</h2>
+            <p class="doc-card-what">Used once to find your country and temporarily hashed for anti-spam limits.</p>
+            <p class="doc-card-life">Raw IP discarded immediately; hashed token expires from RAM within 60 seconds.</p>
+          </div>
+
+          <div class="doc-card">
+            <h2 class="doc-card-title">Messages</h2>
+            <p class="doc-card-what">Encrypted in your browser before leaving your device; the server relays only ciphertext.</p>
+            <p class="doc-card-life">Never saved on disk or in a database; wiped from screen and RAM when you skip or leave.</p>
+          </div>
+
+          <div class="doc-card">
+            <h2 class="doc-card-title">Country &amp; session</h2>
+            <p class="doc-card-what">A random session ID and your 2-letter country code pair you with one stranger.</p>
+            <p class="doc-card-life">Deleted from server memory the moment your WebSocket closes.</p>
+          </div>
+
+          <div class="doc-card">
+            <h2 class="doc-card-title">Browser storage</h2>
+            <p class="doc-card-what">No cookies, no localStorage, no sessionStorage, no analytics, and no cached flags.</p>
+            <p class="doc-card-life">Nothing persists after you close the tab—not even your theme or sound toggle.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="doc-section" aria-labelledby="sec-ip">
+        <h2 id="sec-ip" class="doc-heading">1. IP address, country detection, and flags</h2>
+        <p>
+          When you open Passby or join a chat, your browser sends a normal network request containing your IP address. The server uses it for two limited purposes and never logs or writes it to disk:
+        </p>
+        <ul class="doc-list">
+          <li>
+            <strong>Finding your country:</strong> If Passby runs behind a trusted hosting proxy (such as Cloudflare, Vercel, Fly.io, or Nginx GeoIP), it reads the 2-letter country code header. Otherwise, it looks up the IP locally against a built-in offline table inside the server. No third-party geolocation API is ever called. Once converted to a country code (or <em>Unknown location</em> if unresolvable), the IP is immediately discarded.
+          </li>
+          <li>
+            <strong>Showing country flags safely:</strong> All flag SVGs are self-hosted by Passby and sent with <code>Cache-Control: no-store</code>. Your browser never contacts external flag CDNs and does not keep cached flag files on disk after a conversation.
+          </li>
+          <li>
+            <strong>Stopping spam and bots without storing IPs:</strong> At startup, the server generates a random secret key in RAM and hashes incoming IPs with <code>HMAC-SHA256</code> into short irreversible tokens to cap simultaneous connections, WebSocket reconnect bursts, and abuse strikes. These tokens expire automatically in memory (typically within 30–60 seconds) and vanish permanently when the server restarts.
+          </li>
+        </ul>
+      </section>
+
+      <section class="doc-section" aria-labelledby="sec-messages">
+        <h2 id="sec-messages" class="doc-heading">2. Text messages and browser encryption</h2>
+        <p>
+          Passby only allows plain text—image uploads, file drops, and binary WebSocket frames are blocked, and text is always rendered safely via <code>textContent</code> (never as HTML).
+        </p>
+        <ul class="doc-list">
+          <li>
+            <strong>End-to-end encrypted per chat:</strong> Each time two strangers match, both browsers generate fresh ephemeral <strong>ECDH P-256</strong> keys and derive a unique <strong>AES-GCM-256</strong> session key (via <code>HKDF-SHA256</code>) directly inside your browser using the Web Crypto API.
+          </li>
+          <li>
+            <strong>The server cannot read what you write:</strong> Your browser encrypts each message with a fresh random IV and sequence counter before sending it. The server only forwards the encrypted payload to your current partner and keeps zero copies.
+          </li>
+          <li>
+            <strong>Erased when a chat ends:</strong> Skipping, leaving, or closing the tab destroys the in-memory cryptographic key and clears every message from the page. Typing indicators and keepalive pings pass through transiently without being recorded.
+          </li>
+        </ul>
+      </section>
+
+      <section class="doc-section" aria-labelledby="sec-none">
+        <h2 id="sec-none" class="doc-heading">3. What is never collected or stored</h2>
+        <ul class="doc-list">
+          <li><strong>No database or log files:</strong> Passby does not connect to any database and does not log visitor IPs, headers, or message contents.</li>
+          <li><strong>No third-party trackers or CDNs:</strong> Scripts, styles, icons, flags, and the optional synthesized chime are all local. A strict Content Security Policy (<code>default-src 'none'</code>) blocks external scripts and fonts, and browser permissions explicitly disable camera, microphone, and GPS access.</li>
+          <li><strong>Only your country is visible to a stranger:</strong> The other person sees your country flag and country name—never your IP address, browser fingerprint, account, or history.</li>
+        </ul>
+        <p class="doc-footnote">
+          Note: Like any website on the public internet, standard network providers or hosting proxies sitting in front of the server still route encrypted HTTPS packets to reach Passby.
+        </p>
+      </section>
+
+      <div class="doc-actions">
+        <a class="btn btn-primary btn-cta" href="/">Back to Passby</a>
+      </div>
+    </article>
+  </main>
+
+  <script type="module" src="/privacy.js"></script>
+</body>
+</html>
