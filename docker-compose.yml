@@ -15,9 +15,6 @@ services:
       TRUST_PROXY: "true"
       ENABLE_HSTS: "true"
       ALLOWED_ORIGINS: "https://${DOMAIN}"
-      DEEPL_API_KEY: "${DEEPL_API_KEY:-}"
-      LIBRETRANSLATE_URL: "${LIBRETRANSLATE_URL:-}"
-      LIBRETRANSLATE_API_KEY: "${LIBRETRANSLATE_API_KEY:-}"
     networks:
       - internal
 

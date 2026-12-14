@@ -8,7 +8,6 @@ import {
   EphemeralIpGuard,
   isAllowedWebSocketOrigin,
   validateClientFrame,
-  validateTranslateBody,
 } from '../src/security.js';
 import { createAppServer } from '../src/server.js';
 import { EphemeralChatCrypto } from '../public/crypto.js';
@@ -216,15 +215,7 @@ describe('security validators and guards', () => {
     assert.ok(validateClientFrame(JSON.stringify({ type: 'msg', seq: 1, iv: goodIv, ct: goodCt })));
   });
 
-  it('validates optional translate requests and maps country flags to languages', () => {
-    assert.deepEqual(
-      validateTranslateBody(JSON.stringify({ text: 'Bonjour', targetLang: 'ja', sourceLang: 'fr' })),
-      { text: 'Bonjour', targetLang: 'ja', sourceLang: 'fr' }
-    );
-    assert.equal(validateTranslateBody(JSON.stringify({ text: '', targetLang: 'fr' })), null);
-    assert.equal(validateTranslateBody(JSON.stringify({ text: 'hi', targetLang: 'invalid_lang' })), null);
-    assert.equal(validateTranslateBody(JSON.stringify({ text: 'a'.repeat(1001), targetLang: 'fr' })), null);
-
+  it('maps country flags to target languages for on-device translation', () => {
     assert.equal(getLanguageForCountry('FR').code, 'fr');
     assert.equal(getLanguageForCountry('JP').code, 'ja');
     assert.equal(getLanguageForCountry('BR').code, 'pt');
@@ -335,6 +326,7 @@ describe('HTTP & WebSocket integration', () => {
       const privacyHtml = await privacyRes.text();
       assert.ok(privacyHtml.includes('How your data is used'));
       assert.ok(privacyHtml.includes('HMAC-SHA256'));
+      assert.ok(privacyHtml.includes('100% on-device message translation'));
 
       const privacyJsRes = await fetch(`${baseUrl}/privacy.js`);
       assert.equal(privacyJsRes.status, 200);
@@ -351,15 +343,15 @@ describe('HTTP & WebSocket integration', () => {
       assert.deepEqual(await countryRes.json(), {
         code: 'FR',
         name: 'France',
-        serverTranslate: false,
       });
 
-      const unconfiguredTr = await fetch(`${baseUrl}/api/translate`, {
+      // Server accepts strictly GET/HEAD only (no external/server translate endpoint)
+      const postTranslate = await fetch(`${baseUrl}/api/translate`, {
         method: 'POST',
         headers: { Origin: baseUrl, 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: 'Hello', targetLang: 'fr' }),
       });
-      assert.equal(unconfiguredTr.status, 501);
+      assert.equal(postTranslate.status, 405);
 
       const frFlag = await fetch(`${baseUrl}/flags/FR.svg`);
       assert.equal(frFlag.status, 200);
@@ -558,49 +550,6 @@ describe('HTTP & WebSocket integration', () => {
         }
       }
       assert.equal(saw429, true);
-    } finally {
-      await app.close();
-    }
-  });
-
-  it('serves optional /api/translate with origin checks and no-store headers when configured', async () => {
-    const app = await createAppServer({
-      isProduction: false,
-      allowDevOverride: true,
-      translateFn: async ({ text, targetLang }) => ({
-        translatedText: `[${targetLang}] ${text}`,
-        detectedSourceLang: 'ja',
-      }),
-    });
-
-    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
-    const { port } = app.server.address();
-    const baseUrl = `http://127.0.0.1:${port}`;
-
-    try {
-      const cap = await (await fetch(`${baseUrl}/api/country?country=FR`)).json();
-      assert.equal(cap.serverTranslate, true);
-
-      // Cross-origin blocked
-      const cross = await fetch(`${baseUrl}/api/translate`, {
-        method: 'POST',
-        headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: 'こんにちは', targetLang: 'fr' }),
-      });
-      assert.equal(cross.status, 403);
-
-      // Same-origin succeeds with no-store
-      const okRes = await fetch(`${baseUrl}/api/translate`, {
-        method: 'POST',
-        headers: { Origin: baseUrl, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: 'こんにちは', targetLang: 'fr' }),
-      });
-      assert.equal(okRes.status, 200);
-      assert.ok(okRes.headers.get('cache-control').includes('no-store'));
-      assert.deepEqual(await okRes.json(), {
-        translatedText: '[fr] こんにちは',
-        detectedSourceLang: 'ja',
-      });
     } finally {
       await app.close();
     }

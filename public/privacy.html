@@ -98,7 +98,7 @@
             <strong>The server cannot read what you write:</strong> Your browser encrypts each message—including message replies, quick reactions, and Rock–Paper–Scissors moves—with a fresh random IV and sequence counter before sending it. The server only forwards the encrypted payload to your current partner and keeps zero copies.
           </li>
           <li>
-            <strong>Optional message translation:</strong> If you enable auto-translation in a chat, Efface first uses your browser's built-in on-device Translator API (100% local, zero network traffic). If the host has configured a server translation engine (such as self-hosted LibreTranslate or DeepL) as a fallback for browsers without on-device translation, only the incoming text being translated is forwarded transiently with zero logging or storage. You can disable translation at any time with one click.
+            <strong>100% on-device message translation:</strong> On browsers that support the Web Translator API (such as Chrome, Edge, and Opera), you can toggle automatic translation into your country's language directly under each incoming message. Translation runs entirely inside your browser using on-device language packs—no message text is ever sent to Efface or to any external translation API, so end-to-end encryption stays completely unbroken. On unsupported browsers (such as Safari or Firefox), the translate button is hidden automatically.
           </li>
           <li>
             <strong>Erased when a chat ends:</strong> Skipping, leaving, or closing the tab destroys the in-memory cryptographic key and clears every message from the page. Typing indicators and keepalive pings pass through transiently without being recorded.

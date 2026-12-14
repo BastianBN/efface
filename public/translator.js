@@ -89,11 +89,8 @@ function withTimeout(promise, ms) {
 }
 
 /**
- * Privacy-first message translator:
- *   1. Uses the browser's built-in on-device Translator + LanguageDetector API when available
- *      (100% local on device, zero network calls, full E2EE preserved).
- *   2. Falls back to Efface's optional transient /api/translate endpoint ONLY if configured
- *      on the server (DEEPL_API_KEY or LIBRETRANSLATE_URL).
+ * Strictly on-device browser message translator using the Web Translator & LanguageDetector APIs.
+ * Zero network requests, zero server visibility, and 100% end-to-end encryption preserved.
  */
 export class MessageTranslator {
   constructor() {
@@ -106,10 +103,6 @@ export class MessageTranslator {
       typeof globalThis.Translator === 'function' &&
       typeof globalThis.Translator.create === 'function'
     );
-  }
-
-  hasAnyEngine(serverTranslateAvailable) {
-    return this.hasLocalEngine() || Boolean(serverTranslateAvailable);
   }
 
   async #detectLocalLanguage(text) {
@@ -140,8 +133,10 @@ export class MessageTranslator {
     return null;
   }
 
-  async #translateLocally({ text, targetLang, peerCountryCode, allowDownload = false }) {
-    if (!this.hasLocalEngine()) return null;
+  async translate({ text, targetLang, peerCountryCode, allowDownload = false }) {
+    if (!text || !targetLang || !this.hasLocalEngine()) {
+      return { unavailable: true };
+    }
 
     const targetBase = baseLang(targetLang);
     const detected = await this.#detectLocalLanguage(text);
@@ -180,9 +175,9 @@ export class MessageTranslator {
             2500
           );
         }
-        if (status === 'unavailable') return null;
+        if (status === 'unavailable') return { unavailable: true };
         if (status !== 'available' && !allowDownload) {
-          // Downloading a new language pack requires a user click gesture in Chrome
+          // Downloading a new language pack requires a direct user click gesture in Chromium
           return { needsUserActivation: true };
         }
         instance = await withTimeout(
@@ -196,80 +191,17 @@ export class MessageTranslator {
       }
 
       const translated = await withTimeout(instance.translate(text), 5000);
-      if (typeof translated !== 'string' || !translated.trim()) return null;
+      if (typeof translated !== 'string' || !translated.trim()) {
+        return { unavailable: true };
+      }
       if (isEssentiallySame(text, translated)) {
         return { skippedSameLang: true };
       }
-      return { text: translated.trim(), engine: 'local', sourceLang };
+      return { text: translated.trim(), sourceLang };
     } catch {
       this.localTranslators.delete(pairKey);
-      return null;
+      return { unavailable: true };
     }
-  }
-
-  async #translateViaServer({ text, targetLang, peerCountryCode }) {
-    const targetBase = baseLang(targetLang);
-    const peerLang = peerCountryCode && COUNTRY_TO_LANG[peerCountryCode.toUpperCase()]
-      ? COUNTRY_TO_LANG[peerCountryCode.toUpperCase()]
-      : null;
-
-    // For very short phrases (< 18 chars) where auto-detect can struggle, hint the stranger's flag language
-    const sourceLang = text.length < 18 && peerLang && baseLang(peerLang) !== targetBase
-      ? peerLang
-      : 'auto';
-
-    const res = await fetch('/api/translate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store',
-      credentials: 'omit',
-      body: JSON.stringify({ text, targetLang, sourceLang }),
-    });
-    if (!res.ok) return null;
-
-    const data = await res.json();
-    if (typeof data?.translatedText !== 'string' || !data.translatedText.trim()) {
-      return null;
-    }
-    if (
-      (data.detectedSourceLang && baseLang(data.detectedSourceLang) === targetBase) ||
-      isEssentiallySame(text, data.translatedText)
-    ) {
-      return { skippedSameLang: true };
-    }
-    return {
-      text: data.translatedText.trim(),
-      engine: 'server',
-      sourceLang: data.detectedSourceLang || sourceLang,
-    };
-  }
-
-  async translate({ text, targetLang, peerCountryCode, serverTranslateAvailable, allowDownload = false }) {
-    if (!text || !targetLang) return null;
-
-    // 1. Always prefer 100% local on-device translation first
-    const localResult = await this.#translateLocally({
-      text,
-      targetLang,
-      peerCountryCode,
-      allowDownload,
-    });
-    if (localResult && !localResult.needsUserActivation) return localResult;
-
-    // 2. Optional server relay fallback when configured by the host
-    if (serverTranslateAvailable) {
-      try {
-        const serverResult = await this.#translateViaServer({ text, targetLang, peerCountryCode });
-        if (serverResult) return serverResult;
-      } catch {
-        return null;
-      }
-    }
-
-    if (localResult?.needsUserActivation) {
-      return localResult;
-    }
-    return { unavailable: true };
   }
 
   clear() {

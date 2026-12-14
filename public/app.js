@@ -89,8 +89,7 @@ const state = {
     active: null,
   },
 
-  // Translation state (memory-only)
-  serverTranslateAvailable: false,
+  // On-device translation state (memory-only, hidden automatically on unsupported browsers)
   translateEnabled: false,
   translateUserTouched: false,
 
@@ -235,34 +234,40 @@ function armSkip() {
   state.skipConfirmTimer = setTimeout(disarmSkip, SKIP_CONFIRM_MS);
 }
 
-// --- Translation Toggle & Auto-Translation ---
+// --- On-Device Translation Toggle & Auto-Translation ---
 
 function syncTranslateButton() {
-  const target = getLanguageForCountry(state.selfCountry.code);
-  const available = state.translator.hasAnyEngine(state.serverTranslateAvailable);
-  if (!state.translateUserTouched) {
-    state.translateEnabled = available;
+  const supported = state.translator.hasLocalEngine();
+  el.btnTranslate.hidden = !supported;
+
+  if (!supported) {
+    state.translateEnabled = false;
+    el.messageList.classList.add('is-translations-hidden');
+    return;
   }
+
+  const target = getLanguageForCountry(state.selfCountry.code);
+  if (!state.translateUserTouched) {
+    state.translateEnabled = true;
+  }
+
   el.btnTranslate.setAttribute('aria-pressed', String(state.translateEnabled));
   el.btnTranslate.setAttribute(
     'aria-label',
     state.translateEnabled
-      ? `Disable auto-translation to ${target.name}`
-      : `Enable auto-translation to ${target.name}`
+      ? `Disable on-device translation to ${target.name}`
+      : `Enable on-device translation to ${target.name}`
   );
   el.btnTranslate.title = state.translateEnabled
-    ? `Auto-translate to ${target.name} (on)`
-    : available
-      ? `Auto-translate to ${target.name} (off)`
-      : `Auto-translate to ${target.name} (requires Chrome Translator or server engine)`;
+    ? `On-device translation to ${target.name} (on)`
+    : `On-device translation to ${target.name} (off)`;
 
   el.messageList.classList.toggle('is-translations-hidden', !state.translateEnabled);
 }
 
 async function translateMessageRecord(record, { allowDownload = false } = {}) {
   if (!record || record.sender !== 'peer' || record.translated || record.translating) return;
-  if (!state.translateEnabled) return;
-  if (!state.translator.hasAnyEngine(state.serverTranslateAvailable)) return;
+  if (!state.translateEnabled || !state.translator.hasLocalEngine()) return;
 
   const target = getLanguageForCountry(state.selfCountry.code);
   const targetLang = target.code;
@@ -284,7 +289,6 @@ async function translateMessageRecord(record, { allowDownload = false } = {}) {
       text: record.text,
       targetLang,
       peerCountryCode: state.peerCountry.code,
-      serverTranslateAvailable: state.serverTranslateAvailable,
       allowDownload,
     });
 
@@ -301,7 +305,7 @@ async function translateMessageRecord(record, { allowDownload = false } = {}) {
       record.translationEl = null;
       if (result?.needsUserActivation && !allowDownload) {
         showChatFeedback(
-          `Click the translate icon once to download the ${target.name} language pack.`,
+          `Click the translate icon once to download the ${target.name} language pack on your device.`,
           4500
         );
       }
@@ -315,32 +319,21 @@ async function translateMessageRecord(record, { allowDownload = false } = {}) {
 }
 
 function toggleTranslate() {
-  const available = state.translator.hasAnyEngine(state.serverTranslateAvailable);
+  if (!state.translator.hasLocalEngine()) return;
   state.translateUserTouched = true;
-
-  if (!state.translateEnabled && !available) {
-    state.translateEnabled = false;
-    syncTranslateButton();
-    showChatFeedback(
-      'Auto-translate needs Chrome built-in Translator or DEEPL_API_KEY / LIBRETRANSLATE_URL on the server.',
-      5500
-    );
-    return;
-  }
-
   state.translateEnabled = !state.translateEnabled;
   syncTranslateButton();
 
   const target = getLanguageForCountry(state.selfCountry.code);
   if (state.translateEnabled) {
-    showChatFeedback(`Translating messages to ${target.name}.`, 2400);
+    showChatFeedback(`Translating messages locally to ${target.name}.`, 2400);
     for (const record of state.messages.values()) {
       if (record.sender === 'peer' && !record.translated) {
         translateMessageRecord(record, { allowDownload: true });
       }
     }
   } else {
-    showChatFeedback('Auto-translation paused.', 2000);
+    showChatFeedback('Translation paused.', 2000);
   }
 }
 
@@ -1328,9 +1321,6 @@ async function handleServerMessage(raw) {
       break;
 
     case 'hello':
-      if (typeof msg.serverTranslate === 'boolean') {
-        state.serverTranslateAvailable = msg.serverTranslate;
-      }
       updateSelfCountry(msg.country);
       break;
 
@@ -1634,9 +1624,6 @@ async function loadInitialCountry() {
     });
     if (!response.ok) return;
     const data = await response.json();
-    if (typeof data.serverTranslate === 'boolean') {
-      state.serverTranslateAvailable = data.serverTranslate;
-    }
     updateSelfCountry(data);
   } catch {
     updateSelfCountry({ code: 'XX', name: 'Unknown location' });

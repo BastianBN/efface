@@ -12,7 +12,6 @@ import {
   applySecurityHeaders,
   isAllowedWebSocketOrigin,
   validateClientFrame,
-  validateTranslateBody,
 } from './security.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -33,109 +32,6 @@ const STATIC_ROUTES = Object.freeze({
   '/privacy.js': { file: 'privacy.js', contentType: 'application/javascript; charset=utf-8' },
   '/favicon.svg': { file: 'favicon.svg', contentType: 'image/svg+xml; charset=utf-8' },
 });
-
-function readRequestBody(req, maxBytes = 4096) {
-  return new Promise((resolve, reject) => {
-    let total = 0;
-    const chunks = [];
-    req.on('data', (chunk) => {
-      total += chunk.length;
-      if (total > maxBytes) {
-        reject(new Error('PAYLOAD_TOO_LARGE'));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
-  });
-}
-
-function buildTranslateHandler(options = {}) {
-  if (typeof options.translateFn === 'function') {
-    return options.translateFn;
-  }
-
-  const deeplKey = (options.deeplApiKey ?? process.env.DEEPL_API_KEY ?? '').trim();
-  if (deeplKey) {
-    const endpoint = deeplKey.endsWith(':fx')
-      ? 'https://api-free.deepl.com/v2/translate'
-      : 'https://api.deepl.com/v2/translate';
-
-    return async ({ text, targetLang, sourceLang }) => {
-      const deeplTarget = targetLang.toUpperCase() === 'ZH-HANT'
-        ? 'ZH-HANT'
-        : targetLang.split('-')[0].toUpperCase();
-      const payload = {
-        text: [text],
-        target_lang: deeplTarget === 'EN' ? 'EN-US' : deeplTarget,
-      };
-      if (sourceLang && sourceLang !== 'auto') {
-        payload.source_lang = sourceLang.split('-')[0].toUpperCase();
-      }
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          Authorization: `DeepL-Auth-Key ${deeplKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) throw new Error('Upstream translation failed');
-      const data = await res.json();
-      const item = data?.translations?.[0];
-      if (!item || typeof item.text !== 'string') {
-        throw new Error('Invalid translation response');
-      }
-      return {
-        translatedText: item.text,
-        detectedSourceLang:
-          typeof item.detected_source_language === 'string'
-            ? item.detected_source_language.toLowerCase()
-            : null,
-      };
-    };
-  }
-
-  const libreUrl = (options.libreTranslateUrl ?? process.env.LIBRETRANSLATE_URL ?? '').trim();
-  if (libreUrl) {
-    const libreApiKey = (options.libreTranslateApiKey ?? process.env.LIBRETRANSLATE_API_KEY ?? '').trim();
-    const endpoint = `${libreUrl.replace(/\/+$/, '')}/translate`;
-
-    return async ({ text, targetLang, sourceLang }) => {
-      const payload = {
-        q: text,
-        source: sourceLang && sourceLang !== 'auto' ? sourceLang.split('-')[0] : 'auto',
-        target: targetLang.split('-')[0],
-        format: 'text',
-      };
-      if (libreApiKey) payload.api_key = libreApiKey;
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) throw new Error('Upstream translation failed');
-      const data = await res.json();
-      if (typeof data?.translatedText !== 'string') {
-        throw new Error('Invalid translation response');
-      }
-      return {
-        translatedText: data.translatedText,
-        detectedSourceLang:
-          typeof data?.detectedLanguage?.language === 'string'
-            ? data.detectedLanguage.language.toLowerCase()
-            : null,
-      };
-    };
-  }
-
-  return null;
-}
 
 function parseEnvBoolean(value, fallback = false) {
   if (typeof value !== 'string') return fallback;
@@ -164,7 +60,6 @@ export async function createAppServer(options = {}) {
   const unjoinedTimeoutMs = options.unjoinedTimeoutMs ?? 15_000;
   const rematchCooldownMs = options.rematchCooldownMs ?? 2500;
   const heartbeatMs = options.heartbeatMs ?? 25_000;
-  const translateHandler = buildTranslateHandler(options);
 
   // Preload static assets into memory once (tiny footprint, zero per-request disk I/O, no path traversal)
   const assetCache = new Map();
@@ -201,13 +96,9 @@ export async function createAppServer(options = {}) {
   const server = http.createServer((req, res) => {
     applySecurityHeaders(req, res, { trustProxy, enableHsts });
 
-    let pathname = '/';
-    try {
-      const parsedUrl = new URL(req.url || '/', 'http://localhost');
-      pathname = parsedUrl.pathname;
-    } catch {
-      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Bad Request');
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
+      res.end('Method Not Allowed');
       return;
     }
 
@@ -218,69 +109,19 @@ export async function createAppServer(options = {}) {
       return;
     }
 
-    // Optional transient translation relay (only enabled if DEEPL_API_KEY or LIBRETRANSLATE_URL is set)
-    if (pathname === '/api/translate') {
-      if (req.method !== 'POST') {
-        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'POST' });
-        res.end('Method Not Allowed');
-        return;
-      }
-      if (!isAllowedWebSocketOrigin(req, allowedOrigins)) {
-        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: 'Forbidden origin' }));
-        return;
-      }
-      if (!translateHandler) {
-        res.writeHead(501, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: 'Server translation not configured' }));
-        return;
-      }
-
-      readRequestBody(req, 4096)
-        .then(async (rawBody) => {
-          const valid = validateTranslateBody(rawBody);
-          if (!valid) {
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ error: 'Invalid translation request' }));
-            return;
-          }
-          const result = await translateHandler(valid);
-          const body = JSON.stringify({
-            translatedText: String(result.translatedText || '').slice(0, 1500),
-            detectedSourceLang: result.detectedSourceLang || null,
-          });
-          res.writeHead(200, {
-            'Content-Type': 'application/json; charset=utf-8',
-            'Content-Length': Buffer.byteLength(body),
-          });
-          res.end(body);
-        })
-        .catch((err) => {
-          if (res.headersSent) return;
-          if (err?.message === 'PAYLOAD_TOO_LARGE') {
-            res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ error: 'Payload too large' }));
-            return;
-          }
-          res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'Translation unavailable' }));
-        });
-      return;
-    }
-
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
-      res.end('Method Not Allowed');
+    let pathname = '/';
+    try {
+      const parsedUrl = new URL(req.url || '/', 'http://localhost');
+      pathname = parsedUrl.pathname;
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
       return;
     }
 
     if (pathname === '/api/country') {
       const country = detectCountry(req, { trustProxy, allowDevOverride });
-      const body = JSON.stringify({
-        code: country.code,
-        name: country.name,
-        serverTranslate: Boolean(translateHandler),
-      });
+      const body = JSON.stringify({ code: country.code, name: country.name });
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Length': Buffer.byteLength(body),
@@ -485,7 +326,6 @@ export async function createAppServer(options = {}) {
     safeSend({
       type: 'hello',
       country: meta.country,
-      serverTranslate: Boolean(translateHandler),
     });
 
     ws.on('message', (data, isBinary) => {
