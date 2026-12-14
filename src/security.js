@@ -297,9 +297,8 @@ export function validateClientFrame(rawData) {
       const ivBuf = isValidBase64OfByteLength(msg.iv, 12, 12);
       if (!ivBuf) return null;
 
-      // Ciphertext = 1..4000 bytes plaintext + 16-byte GCM auth tag (max 1000 UTF-8 chars <= 4000 bytes)
-      // Cap at 2200 bytes ciphertext (plenty for 1000 chars of normal text/Unicode while bounded tightly)
-      const ctBuf = isValidBase64OfByteLength(msg.ct, 17, 4096);
+      // Ciphertext = 1..4784 bytes plaintext envelope (1000 chars + reply snippet/JSON) + 16-byte GCM tag
+      const ctBuf = isValidBase64OfByteLength(msg.ct, 17, 4800);
       if (!ctBuf) return null;
 
       return {
@@ -313,4 +312,41 @@ export function validateClientFrame(rawData) {
     default:
       return null;
   }
+}
+
+const LANG_TAG_RE = /^[a-z]{2}(?:-[A-Za-z]{2,4})?$/;
+
+/**
+ * Validate optional /api/translate JSON payload strictly.
+ */
+export function validateTranslateBody(rawBody) {
+  let body;
+  try {
+    body = JSON.parse(rawBody);
+  } catch {
+    return null;
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  if (typeof body.text !== 'string') return null;
+
+  const text = body.text.trim();
+  if (!text || text.length > 1000) return null;
+
+  if (typeof body.targetLang !== 'string' || !LANG_TAG_RE.test(body.targetLang.trim())) {
+    return null;
+  }
+  const targetLang = body.targetLang.trim();
+
+  let sourceLang = 'auto';
+  if (
+    typeof body.sourceLang === 'string' &&
+    body.sourceLang.trim() &&
+    body.sourceLang.trim() !== 'auto'
+  ) {
+    const candidate = body.sourceLang.trim();
+    if (!LANG_TAG_RE.test(candidate)) return null;
+    sourceLang = candidate;
+  }
+
+  return { text, targetLang, sourceLang };
 }

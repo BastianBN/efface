@@ -1,7 +1,9 @@
-import { EphemeralChatCrypto, isCryptoSupported } from './crypto.js';
+import { EphemeralChatCrypto, bytesToBase64, isCryptoSupported } from './crypto.js';
+import { MessageTranslator, getLanguageForCountry } from './translator.js';
 
-const BASE_TITLE = 'Passby — Ephemeral text chat';
+const BASE_TITLE = 'Efface — Ephemeral text chat';
 const MAX_MESSAGE_LENGTH = 1000;
+const MAX_QUOTE_SNIPPET = 90;
 const SKIP_CONFIRM_MS = 3500;
 const TYPING_STOP_MS = 2400;
 const TYPING_THROTTLE_MS = 1800;
@@ -9,6 +11,14 @@ const PEER_TYPING_TIMEOUT_MS = 4000;
 const HEARTBEAT_INTERVAL_MS = 20_000;
 const PONG_TIMEOUT_MS = 7000;
 const MAX_RECONNECT_ATTEMPTS = 8;
+
+const ALLOWED_REACTIONS = Object.freeze(['👍', '😂', '❤️', '😮']);
+const RPS_MOVES = Object.freeze([
+  { id: 'rock', label: 'Rock', icon: '✊' },
+  { id: 'paper', label: 'Paper', icon: '✋' },
+  { id: 'scissors', label: 'Scissors', icon: '✌️' },
+]);
+const RPS_VALID_SET = new Set(['rock', 'paper', 'scissors']);
 
 const el = {
   viewLanding: document.getElementById('view-landing'),
@@ -33,6 +43,7 @@ const el = {
   chatEncStatus: document.getElementById('chat-enc-status'),
   chatEncLabel: document.getElementById('chat-enc-label'),
 
+  btnTranslate: document.getElementById('btn-translate'),
   btnSkip: document.getElementById('btn-skip'),
   btnSkipLabel: document.getElementById('btn-skip-label'),
   btnLeave: document.getElementById('btn-leave'),
@@ -44,7 +55,13 @@ const el = {
   typingIndicator: document.getElementById('typing-indicator'),
   chatFeedback: document.getElementById('chat-feedback'),
 
+  replyBar: document.getElementById('reply-bar'),
+  replyBarAuthor: document.getElementById('reply-bar-author'),
+  replyBarSnippet: document.getElementById('reply-bar-snippet'),
+  btnCancelReply: document.getElementById('btn-cancel-reply'),
+
   composerForm: document.getElementById('composer-form'),
+  btnRps: document.getElementById('btn-rps'),
   messageInput: document.getElementById('message-input'),
   charCount: document.getElementById('char-count'),
   btnSend: document.getElementById('btn-send'),
@@ -54,9 +71,29 @@ const state = {
   phase: 'landing', // 'landing' | 'waiting' | 'chatting' | 'ended'
   ws: null,
   crypto: new EphemeralChatCrypto(),
+  translator: new MessageTranslator(),
   pendingEncryptedMessages: [],
   selfCountry: { code: 'XX', name: 'Unknown location' },
   peerCountry: { code: 'XX', name: 'Unknown location' },
+  myRole: null,
+  localMsgCounter: 0,
+  messages: new Map(), // msgId -> record
+  replyTarget: null, // { id, sender, snippet }
+  openActionsRow: null,
+
+  // Ephemeral RPS game state (wiped on skip/leave)
+  rps: {
+    round: 0,
+    myScore: 0,
+    peerScore: 0,
+    active: null,
+  },
+
+  // Translation state (memory-only)
+  serverTranslateAvailable: false,
+  translateEnabled: false,
+  translateUserTouched: false,
+
   skipArmed: false,
   skipConfirmTimer: null,
   isTyping: false,
@@ -84,12 +121,12 @@ const timeFormatter = new Intl.DateTimeFormat(undefined, {
   minute: '2-digit',
 });
 
-function sanitizePlainText(value) {
+function sanitizePlainText(value, maxLen = MAX_MESSAGE_LENGTH) {
   if (typeof value !== 'string') return '';
   return value
     .replace(/\r\n?/g, '\n')
     .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '')
-    .slice(0, MAX_MESSAGE_LENGTH);
+    .slice(0, maxLen);
 }
 
 function getSafeCountryQuery() {
@@ -102,7 +139,11 @@ function getSafeCountryQuery() {
 }
 
 function renderCountryStamp(flagEl, nameEl, country) {
-  const isKnown = country && typeof country.code === 'string' && /^[A-Z]{2}$/.test(country.code) && country.code !== 'XX';
+  const isKnown =
+    country &&
+    typeof country.code === 'string' &&
+    /^[A-Z]{2}$/.test(country.code) &&
+    country.code !== 'XX';
   const nextSrc = isKnown ? `/flags/${country.code}.svg` : '/flags/XX.svg';
   if (flagEl.getAttribute('src') !== nextSrc) {
     flagEl.setAttribute('src', nextSrc);
@@ -115,6 +156,7 @@ function updateSelfCountry(country) {
   state.selfCountry = country;
   renderCountryStamp(el.selfCountryFlag, el.selfCountryName, country);
   renderCountryStamp(el.waitCountryFlag, el.waitCountryName, country);
+  syncTranslateButton();
 }
 
 function setWaitingCopy(reconnecting = false) {
@@ -144,7 +186,7 @@ function showLandingError(text) {
   el.landingError.hidden = false;
 }
 
-function showChatFeedback(text, durationMs = 3500) {
+function showChatFeedback(text, durationMs = 3800) {
   clearTimeout(state.feedbackTimer);
   if (!text) {
     el.chatFeedback.hidden = true;
@@ -169,6 +211,7 @@ function setEncryptionIndicator(mode, label) {
 
 function setComposerEnabled(enabled) {
   el.messageInput.disabled = !enabled;
+  el.btnRps.disabled = !enabled;
   el.btnSend.disabled = !enabled || el.messageInput.value.trim().length === 0;
   if (enabled) {
     el.messageInput.focus({ preventScroll: true });
@@ -192,7 +235,116 @@ function armSkip() {
   state.skipConfirmTimer = setTimeout(disarmSkip, SKIP_CONFIRM_MS);
 }
 
-// --- Tab Title Alerts & Synthesized Web Audio Chime ---
+// --- Translation Toggle & Auto-Translation ---
+
+function syncTranslateButton() {
+  const target = getLanguageForCountry(state.selfCountry.code);
+  const available = state.translator.hasAnyEngine(state.serverTranslateAvailable);
+  if (!state.translateUserTouched) {
+    state.translateEnabled = available;
+  }
+  el.btnTranslate.setAttribute('aria-pressed', String(state.translateEnabled));
+  el.btnTranslate.setAttribute(
+    'aria-label',
+    state.translateEnabled
+      ? `Disable auto-translation to ${target.name}`
+      : `Enable auto-translation to ${target.name}`
+  );
+  el.btnTranslate.title = state.translateEnabled
+    ? `Auto-translate to ${target.name} (on)`
+    : available
+      ? `Auto-translate to ${target.name} (off)`
+      : `Auto-translate to ${target.name} (requires Chrome Translator or server engine)`;
+
+  el.messageList.classList.toggle('is-translations-hidden', !state.translateEnabled);
+}
+
+async function translateMessageRecord(record, { allowDownload = false } = {}) {
+  if (!record || record.sender !== 'peer' || record.translated || record.translating) return;
+  if (!state.translateEnabled) return;
+  if (!state.translator.hasAnyEngine(state.serverTranslateAvailable)) return;
+
+  const target = getLanguageForCountry(state.selfCountry.code);
+  const targetLang = target.code;
+  const sessionGen = state.crypto.generation;
+  record.translating = true;
+
+  if (!record.translationEl) {
+    const tr = document.createElement('span');
+    tr.className = 'msg-translation is-loading';
+    tr.textContent = 'Translating...';
+    record.bubbleEl.appendChild(tr);
+    record.translationEl = tr;
+  }
+
+  const shouldStick = isNearBottom();
+
+  try {
+    const result = await state.translator.translate({
+      text: record.text,
+      targetLang,
+      peerCountryCode: state.peerCountry.code,
+      serverTranslateAvailable: state.serverTranslateAvailable,
+      allowDownload,
+    });
+
+    if (sessionGen !== state.crypto.generation || !state.messages.has(record.id)) return;
+
+    if (result && result.text) {
+      record.translated = true;
+      record.translationEl.classList.remove('is-loading');
+      record.translationEl.textContent = result.text;
+      if (shouldStick) scrollToBottom();
+    } else {
+      record.translated = Boolean(result?.skippedSameLang);
+      record.translationEl?.remove();
+      record.translationEl = null;
+      if (result?.needsUserActivation && !allowDownload) {
+        showChatFeedback(
+          `Click the translate icon once to download the ${target.name} language pack.`,
+          4500
+        );
+      }
+    }
+  } catch {
+    record.translationEl?.remove();
+    record.translationEl = null;
+  } finally {
+    record.translating = false;
+  }
+}
+
+function toggleTranslate() {
+  const available = state.translator.hasAnyEngine(state.serverTranslateAvailable);
+  state.translateUserTouched = true;
+
+  if (!state.translateEnabled && !available) {
+    state.translateEnabled = false;
+    syncTranslateButton();
+    showChatFeedback(
+      'Auto-translate needs Chrome built-in Translator or DEEPL_API_KEY / LIBRETRANSLATE_URL on the server.',
+      5500
+    );
+    return;
+  }
+
+  state.translateEnabled = !state.translateEnabled;
+  syncTranslateButton();
+
+  const target = getLanguageForCountry(state.selfCountry.code);
+  if (state.translateEnabled) {
+    showChatFeedback(`Translating messages to ${target.name}.`, 2400);
+    for (const record of state.messages.values()) {
+      if (record.sender === 'peer' && !record.translated) {
+        translateMessageRecord(record, { allowDownload: true });
+      }
+    }
+  } else {
+    showChatFeedback('Auto-translation paused.', 2000);
+  }
+}
+
+// --- Tab Title Alerts, Theme & Synthesized Web Audio Chime ---
 
 function clearTabAlert() {
   state.unreadTabCount = 0;
@@ -205,12 +357,12 @@ function notifyTab(kind) {
   if (!document.hidden) return;
   if (kind === 'match') {
     state.unreadTabCount = 0;
-    document.title = 'Matched! — Passby';
+    document.title = 'Matched! — Efface';
   } else if (kind === 'message') {
     state.unreadTabCount += 1;
-    document.title = `(${state.unreadTabCount}) New message — Passby`;
+    document.title = `(${state.unreadTabCount}) New message — Efface`;
   } else if (kind === 'leave') {
-    document.title = 'Stranger left — Passby';
+    document.title = 'Stranger left — Efface';
   }
 }
 
@@ -261,12 +413,12 @@ function playChime(kind) {
     if (ctx.state !== 'running') return;
 
     if (kind === 'match') {
-      playTone(ctx, 523.25, 0, 0.16, 0.06); // C5
-      playTone(ctx, 659.25, 0.09, 0.22, 0.065); // E5
+      playTone(ctx, 523.25, 0, 0.16, 0.06);
+      playTone(ctx, 659.25, 0.09, 0.22, 0.065);
     } else if (kind === 'message') {
-      playTone(ctx, 587.33, 0, 0.11, 0.045); // D5
+      playTone(ctx, 587.33, 0, 0.11, 0.045);
     } else if (kind === 'leave' && document.hidden) {
-      playTone(ctx, 440, 0, 0.14, 0.035); // A4
+      playTone(ctx, 440, 0, 0.14, 0.035);
     }
   } catch {
     // Never break chat if audio is blocked
@@ -309,14 +461,6 @@ function syncSoundButtons() {
 
 function toggleSound() {
   state.soundEnabled = !state.soundEnabled;
-  for (const flagImg of [el.selfCountryFlag, el.waitCountryFlag, el.peerCountryFlag]) {
-    flagImg.addEventListener('error', () => {
-      if (flagImg.getAttribute('src') !== '/flags/XX.svg') {
-        flagImg.setAttribute('src', '/flags/XX.svg');
-      }
-    });
-  }
-
   syncSoundButtons();
   if (state.soundEnabled) {
     unlockAudio();
@@ -374,6 +518,397 @@ function scrollToBottom() {
   el.btnScrollBottom.hidden = true;
 }
 
+// --- Reply Bar & Message Actions ---
+
+function clearReplyTarget() {
+  state.replyTarget = null;
+  el.replyBar.hidden = true;
+  el.replyBarSnippet.textContent = '';
+}
+
+function setReplyTarget(record) {
+  if (state.phase !== 'chatting' || !state.crypto.isReady()) return;
+  const compact = record.text.replace(/\s+/g, ' ').trim();
+  const snippet = compact.length > MAX_QUOTE_SNIPPET
+    ? `${compact.slice(0, MAX_QUOTE_SNIPPET - 1)}…`
+    : compact;
+
+  state.replyTarget = {
+    id: record.id,
+    sender: record.sender,
+    snippet,
+  };
+  el.replyBarAuthor.textContent = record.sender === 'self' ? 'Replying to yourself' : 'Replying to Stranger';
+  el.replyBarSnippet.textContent = snippet;
+  el.replyBar.hidden = false;
+  closeOpenActionsRow();
+  el.messageInput.focus({ preventScroll: true });
+}
+
+function closeOpenActionsRow() {
+  if (state.openActionsRow) {
+    state.openActionsRow.classList.remove('is-actions-open');
+    state.openActionsRow = null;
+  }
+}
+
+function jumpToMessage(targetId) {
+  const target = state.messages.get(targetId);
+  if (!target?.rowEl) return;
+  target.rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  target.rowEl.classList.remove('is-highlighted');
+  void target.rowEl.offsetWidth;
+  target.rowEl.classList.add('is-highlighted');
+  setTimeout(() => target.rowEl.classList.remove('is-highlighted'), 1200);
+}
+
+function renderMessageReactions(record) {
+  record.reactionsEl.replaceChildren();
+
+  const counts = new Map();
+  if (record.myReaction) {
+    counts.set(record.myReaction, { count: 1, mine: true });
+  }
+  if (record.peerReaction) {
+    const existing = counts.get(record.peerReaction);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      counts.set(record.peerReaction, { count: 1, mine: false });
+    }
+  }
+
+  for (const [emoji, meta] of counts.entries()) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `reaction-chip${meta.mine ? ' is-mine' : ''}`;
+    chip.textContent = meta.count > 1 ? `${emoji} ${meta.count}` : emoji;
+    chip.setAttribute('aria-label', meta.mine ? `Remove ${emoji} reaction` : `React with ${emoji}`);
+    chip.addEventListener('click', (event) => {
+      event.stopPropagation();
+      sendReaction(record.id, emoji);
+    });
+    record.reactionsEl.appendChild(chip);
+  }
+
+  // Sync active highlight inside action bar buttons
+  for (const btn of record.reactButtons) {
+    btn.classList.toggle('is-active', btn.dataset.emoji === record.myReaction);
+  }
+}
+
+async function sendEncryptedEnvelope(envelope) {
+  if (state.phase !== 'chatting' || !state.crypto.isReady()) return false;
+  try {
+    const encrypted = await state.crypto.encryptText(JSON.stringify(envelope));
+    return sendJson({
+      type: 'msg',
+      seq: encrypted.seq,
+      iv: encrypted.iv,
+      ct: encrypted.ct,
+    });
+  } catch {
+    showChatFeedback('Could not encrypt message.');
+    return false;
+  }
+}
+
+async function sendReaction(targetId, emoji) {
+  if (state.phase !== 'chatting' || !state.crypto.isReady()) return;
+  if (!ALLOWED_REACTIONS.includes(emoji)) return;
+  const record = state.messages.get(targetId);
+  if (!record) return;
+
+  const nextEmoji = record.myReaction === emoji ? null : emoji;
+  const ok = await sendEncryptedEnvelope({
+    k: 'react',
+    targetId,
+    emoji: nextEmoji,
+  });
+  if (!ok) return;
+
+  record.myReaction = nextEmoji;
+  renderMessageReactions(record);
+  closeOpenActionsRow();
+}
+
+function handleIncomingReaction(payload) {
+  if (typeof payload.targetId !== 'string') return;
+  const record = state.messages.get(payload.targetId);
+  if (!record) return;
+
+  if (payload.emoji === null) {
+    record.peerReaction = null;
+  } else if (typeof payload.emoji === 'string' && ALLOWED_REACTIONS.includes(payload.emoji)) {
+    record.peerReaction = payload.emoji;
+  } else {
+    return;
+  }
+  renderMessageReactions(record);
+}
+
+// --- Inline Cryptographic Commit-Reveal Rock Paper Scissors ---
+
+async function computeRpsCommit(round, choice, nonce) {
+  const bytes = new TextEncoder().encode(`${round}:${choice}:${nonce}`);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return bytesToBase64(new Uint8Array(digest));
+}
+
+function moveLabel(choice) {
+  const found = RPS_MOVES.find((m) => m.id === choice);
+  return found ? `${found.icon} ${found.label}` : choice;
+}
+
+function decideRpsWinner(mine, peer) {
+  if (mine === peer) return 'draw';
+  if (
+    (mine === 'rock' && peer === 'scissors') ||
+    (mine === 'paper' && peer === 'rock') ||
+    (mine === 'scissors' && peer === 'paper')
+  ) {
+    return 'win';
+  }
+  return 'lose';
+}
+
+function createRpsCard(round) {
+  const card = document.createElement('div');
+  card.className = 'rps-card';
+
+  const header = document.createElement('div');
+  header.className = 'rps-header';
+
+  const title = document.createElement('span');
+  title.className = 'rps-title';
+  title.textContent = `Rock, Paper, Scissors`;
+
+  const score = document.createElement('span');
+  score.className = 'rps-score';
+  score.textContent = `Score ${state.rps.myScore}–${state.rps.peerScore}`;
+
+  header.appendChild(title);
+  header.appendChild(score);
+
+  const status = document.createElement('p');
+  status.className = 'rps-status';
+  status.textContent = 'Pick a move. Choices stay encrypted until both players lock in.';
+
+  const movesWrap = document.createElement('div');
+  movesWrap.className = 'rps-moves';
+
+  const buttons = new Map();
+  for (const move of RPS_MOVES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'rps-move-btn';
+
+    const icon = document.createElement('span');
+    icon.className = 'rps-move-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = move.icon;
+
+    const label = document.createElement('span');
+    label.textContent = move.label;
+
+    btn.appendChild(icon);
+    btn.appendChild(label);
+    btn.addEventListener('click', () => {
+      pickRpsMove(round, move.id);
+    });
+    movesWrap.appendChild(btn);
+    buttons.set(move.id, btn);
+  }
+
+  const resultRow = document.createElement('div');
+  resultRow.className = 'rps-result-row';
+  resultRow.hidden = true;
+
+  const againBtn = document.createElement('button');
+  againBtn.type = 'button';
+  againBtn.className = 'btn btn-secondary rps-again-btn';
+  againBtn.textContent = 'Play next round';
+  againBtn.hidden = true;
+  againBtn.addEventListener('click', () => {
+    startRpsRound();
+  });
+
+  card.appendChild(header);
+  card.appendChild(status);
+  card.appendChild(movesWrap);
+  card.appendChild(resultRow);
+  card.appendChild(againBtn);
+
+  el.messageList.appendChild(card);
+  scrollToBottom();
+
+  return { card, score, status, buttons, resultRow, againBtn };
+}
+
+function ensureRpsRound(round) {
+  if (state.rps.active && state.rps.active.round === round) {
+    return state.rps.active;
+  }
+  if (round < state.rps.round) return null;
+
+  // Disable old round controls cleanly
+  if (state.rps.active) {
+    for (const btn of state.rps.active.ui.buttons.values()) btn.disabled = true;
+    state.rps.active.ui.againBtn.hidden = true;
+  }
+
+  state.rps.round = round;
+  const ui = createRpsCard(round);
+  state.rps.active = {
+    round,
+    myChoice: null,
+    myNonce: null,
+    myCommit: null,
+    myRevealSent: false,
+    peerCommit: null,
+    peerChoice: null,
+    peerNonce: null,
+    finished: false,
+    ui,
+  };
+  return state.rps.active;
+}
+
+async function startRpsRound() {
+  if (state.phase !== 'chatting' || !state.crypto.isReady()) return;
+
+  // If a current round is unfinished, just scroll to it instead of spamming cards
+  if (state.rps.active && !state.rps.active.finished) {
+    state.rps.active.ui.card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+
+  const nextRound = state.rps.round + 1;
+  ensureRpsRound(nextRound);
+  await sendEncryptedEnvelope({ k: 'rps_invite', round: nextRound });
+}
+
+async function maybeRevealRps(game) {
+  if (!game || game.finished || game.myRevealSent) return;
+  if (!game.myCommit || !game.peerCommit) return;
+
+  game.myRevealSent = true;
+  await sendEncryptedEnvelope({
+    k: 'rps_reveal',
+    round: game.round,
+    choice: game.myChoice,
+    nonce: game.myNonce,
+  });
+}
+
+async function tryFinalizeRps(game) {
+  if (!game || game.finished) return;
+  if (!game.myChoice || !game.peerChoice || !game.peerCommit || !game.peerNonce) return;
+
+  // Cryptographically verify peer's revealed choice matches their earlier SHA-256 commitment
+  const expected = await computeRpsCommit(game.round, game.peerChoice, game.peerNonce);
+  game.finished = true;
+
+  for (const btn of game.ui.buttons.values()) {
+    btn.disabled = true;
+  }
+
+  if (expected !== game.peerCommit) {
+    game.ui.status.textContent = 'Round cancelled — invalid move proof.';
+    game.ui.againBtn.hidden = false;
+    return;
+  }
+
+  const outcome = decideRpsWinner(game.myChoice, game.peerChoice);
+  if (outcome === 'win') state.rps.myScore += 1;
+  else if (outcome === 'lose') state.rps.peerScore += 1;
+
+  game.ui.score.textContent = `Score ${state.rps.myScore}–${state.rps.peerScore}`;
+  game.ui.status.hidden = true;
+
+  game.ui.resultRow.replaceChildren();
+  const detail = document.createElement('span');
+  detail.textContent = `${moveLabel(game.myChoice)} vs ${moveLabel(game.peerChoice)}`;
+
+  const badge = document.createElement('span');
+  badge.className = `rps-outcome${outcome === 'win' ? ' is-win' : outcome === 'lose' ? ' is-lose' : ''}`;
+  badge.textContent = outcome === 'win' ? 'You win' : outcome === 'lose' ? 'Stranger wins' : 'Draw';
+
+  game.ui.resultRow.appendChild(detail);
+  game.ui.resultRow.appendChild(badge);
+  game.ui.resultRow.hidden = false;
+  game.ui.againBtn.hidden = false;
+  scrollToBottom();
+}
+
+async function pickRpsMove(round, choice) {
+  if (state.phase !== 'chatting' || !state.crypto.isReady()) return;
+  if (!RPS_VALID_SET.has(choice)) return;
+  const game = state.rps.active;
+  if (!game || game.round !== round || game.myChoice || game.finished) return;
+
+  const nonceBytes = crypto.getRandomValues(new Uint8Array(16));
+  const nonce = bytesToBase64(nonceBytes);
+  const commit = await computeRpsCommit(round, choice, nonce);
+
+  game.myChoice = choice;
+  game.myNonce = nonce;
+  game.myCommit = commit;
+
+  for (const [id, btn] of game.ui.buttons.entries()) {
+    btn.disabled = true;
+    btn.classList.toggle('is-picked', id === choice);
+  }
+  game.ui.status.textContent = game.peerCommit
+    ? `Locked in ${moveLabel(choice)}. Revealing...`
+    : `Locked in ${moveLabel(choice)}. Waiting for stranger...`;
+
+  const ok = await sendEncryptedEnvelope({ k: 'rps_commit', round, commit });
+  if (!ok) return;
+
+  await maybeRevealRps(game);
+  await tryFinalizeRps(game);
+}
+
+async function handleIncomingRps(payload) {
+  const round = payload.round;
+  if (!Number.isSafeInteger(round) || round < 1 || round > 1000) return;
+
+  if (payload.k === 'rps_invite') {
+    ensureRpsRound(round);
+    notifyTab('message');
+    playChime('message');
+    return;
+  }
+
+  const game = ensureRpsRound(round);
+  if (!game || game.finished) return;
+
+  if (payload.k === 'rps_commit') {
+    if (typeof payload.commit !== 'string' || payload.commit.length > 80 || game.peerCommit) return;
+    game.peerCommit = payload.commit;
+    if (!game.myChoice) {
+      game.ui.status.textContent = 'Stranger locked in their move. Your turn!';
+    } else {
+      game.ui.status.textContent = 'Both players locked in. Revealing...';
+    }
+    await maybeRevealRps(game);
+    return;
+  }
+
+  if (payload.k === 'rps_reveal') {
+    if (!RPS_VALID_SET.has(payload.choice) || typeof payload.nonce !== 'string' || payload.nonce.length > 64) {
+      return;
+    }
+    if (!game.peerCommit) return;
+    game.peerChoice = payload.choice;
+    game.peerNonce = payload.nonce;
+    await tryFinalizeRps(game);
+  }
+}
+
+// --- Message Stream Rendering ---
+
 function appendSystemEvent(text) {
   const div = document.createElement('div');
   div.className = 'system-event';
@@ -403,38 +938,156 @@ function appendEndedCard(text) {
   scrollToBottom();
 }
 
-function appendMessage(sender, text) {
+function createReplyIconSvg() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute(
+    'd',
+    'M6.53 3.22a.75.75 0 0 1 0 1.06L4.31 6.5H9.5A4.5 4.5 0 0 1 14 11v1.25a.75.75 0 0 1-1.5 0V11a3 3 0 0 0-3-3H4.31l2.22 2.22a.75.75 0 1 1-1.06 1.06l-3.5-3.5a.75.75 0 0 1 0-1.06l3.5-3.5a.75.75 0 0 1 1.06 0Z'
+  );
+  path.setAttribute('fill', 'currentColor');
+  svg.appendChild(path);
+  return svg;
+}
+
+function appendMessage({ id, sender, text, replyTo = null }) {
   const shouldStick = sender === 'self' || isNearBottom();
 
   const row = document.createElement('div');
   row.className = `msg-row ${sender === 'self' ? 'is-self' : 'is-peer'}`;
+  row.dataset.msgId = id;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'msg-bubble-wrap';
 
   const bubble = document.createElement('div');
   bubble.className = 'msg-bubble';
+
+  if (replyTo && typeof replyTo.snippet === 'string' && replyTo.snippet.trim()) {
+    const quoteBtn = document.createElement('button');
+    quoteBtn.type = 'button';
+    quoteBtn.className = 'msg-quote';
+    quoteBtn.textContent = sanitizePlainText(replyTo.snippet, MAX_QUOTE_SNIPPET);
+    if (typeof replyTo.id === 'string') {
+      quoteBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        jumpToMessage(replyTo.id);
+      });
+    }
+    bubble.appendChild(quoteBtn);
+  }
+
+  const textSpan = document.createElement('span');
+  textSpan.className = 'msg-text';
   // Strictly plain text rendering via textContent — never innerHTML
-  bubble.textContent = text;
+  textSpan.textContent = text;
+  bubble.appendChild(textSpan);
+
+  // Quick reactions + reply toolbar
+  const actions = document.createElement('div');
+  actions.className = 'msg-actions';
+
+  const reactButtons = [];
+  for (const emoji of ALLOWED_REACTIONS) {
+    const reactBtn = document.createElement('button');
+    reactBtn.type = 'button';
+    reactBtn.className = 'msg-action-btn';
+    reactBtn.dataset.emoji = emoji;
+    reactBtn.textContent = emoji;
+    reactBtn.setAttribute('aria-label', `React with ${emoji}`);
+    reactBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      sendReaction(id, emoji);
+    });
+    actions.appendChild(reactBtn);
+    reactButtons.push(reactBtn);
+  }
+
+  const replyBtn = document.createElement('button');
+  replyBtn.type = 'button';
+  replyBtn.className = 'msg-action-btn';
+  replyBtn.setAttribute('aria-label', 'Reply to message');
+  replyBtn.title = 'Reply';
+  replyBtn.appendChild(createReplyIconSvg());
+  replyBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const rec = state.messages.get(id);
+    if (rec) setReplyTarget(rec);
+  });
+  actions.appendChild(replyBtn);
+
+  // Tap bubble to toggle quick reaction / reply bar cleanly on touch devices
+  bubble.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (state.phase !== 'chatting') return;
+    const alreadyOpen = state.openActionsRow === row;
+    closeOpenActionsRow();
+    if (!alreadyOpen) {
+      row.classList.add('is-actions-open');
+      state.openActionsRow = row;
+    }
+  });
+
+  wrap.appendChild(bubble);
+  wrap.appendChild(actions);
+
+  const reactionsEl = document.createElement('div');
+  reactionsEl.className = 'msg-reactions';
 
   const time = document.createElement('span');
   time.className = 'msg-time';
   time.textContent = timeFormatter.format(new Date());
 
-  row.appendChild(bubble);
+  row.appendChild(wrap);
+  row.appendChild(reactionsEl);
   row.appendChild(time);
   el.messageList.appendChild(row);
+
+  const record = {
+    id,
+    sender,
+    text,
+    rowEl: row,
+    bubbleEl: bubble,
+    translationEl: null,
+    reactionsEl,
+    reactButtons,
+    myReaction: null,
+    peerReaction: null,
+    translated: false,
+    translating: false,
+  };
+  state.messages.set(id, record);
 
   if (shouldStick) {
     scrollToBottom();
   } else {
     el.btnScrollBottom.hidden = false;
   }
+
+  if (sender === 'peer' && state.translateEnabled) {
+    translateMessageRecord(record);
+  }
+
+  return record;
 }
 
 /**
- * Destroy all in-memory conversation state, DOM messages, and cryptographic keys.
+ * Destroy all in-memory conversation state, DOM messages, games, and cryptographic keys.
  */
 function wipeConversation() {
   state.crypto.destroy();
+  state.translator.clear();
   state.pendingEncryptedMessages = [];
+  state.messages.clear();
+  state.localMsgCounter = 0;
+  state.rps = { round: 0, myScore: 0, peerScore: 0, active: null };
+  clearReplyTarget();
+  closeOpenActionsRow();
   hidePeerTyping();
   resetLocalTyping();
   showChatFeedback('');
@@ -472,7 +1125,6 @@ function startClientHeartbeat(ws) {
     clearTimeout(state.pongTimer);
     state.pongTimer = setTimeout(() => {
       if (state.ws === ws && ws.readyState === WebSocket.OPEN) {
-        // Detect dead half-open mobile/Wi-Fi TCP connections promptly
         ws.close(4000, 'Heartbeat timeout');
       }
     }, PONG_TIMEOUT_MS);
@@ -568,7 +1220,6 @@ function openSocketAndJoin({ isReconnect = false } = {}) {
     state.intentionalClose = false;
     if (wasIntentional) return;
 
-    // Server explicitly closed for abuse/policy violation: return to landing cleanly
     if (event.code === 1008 || event.code === 1003) {
       cancelReconnect();
       wipeConversation();
@@ -586,6 +1237,8 @@ function openSocketAndJoin({ isReconnect = false } = {}) {
     if (state.phase === 'chatting') {
       state.crypto.destroy();
       state.pendingEncryptedMessages = [];
+      clearReplyTarget();
+      closeOpenActionsRow();
       hidePeerTyping();
       resetLocalTyping();
       setComposerEnabled(false);
@@ -597,7 +1250,6 @@ function openSocketAndJoin({ isReconnect = false } = {}) {
       return;
     }
 
-    // In 'ended' phase, stay quietly on screen; clicking Find next stranger reconnects seamlessly
     if (state.phase === 'ended') {
       return;
     }
@@ -676,6 +1328,9 @@ async function handleServerMessage(raw) {
       break;
 
     case 'hello':
+      if (typeof msg.serverTranslate === 'boolean') {
+        state.serverTranslateAvailable = msg.serverTranslate;
+      }
       updateSelfCountry(msg.country);
       break;
 
@@ -727,6 +1382,7 @@ async function handleServerMessage(raw) {
 
 async function handleMatched(msg) {
   wipeConversation();
+  state.myRole = msg.role === 'a' ? 'a' : 'b';
   state.peerCountry = msg.peerCountry || { code: 'XX', name: 'Unknown location' };
   renderCountryStamp(el.peerCountryFlag, el.peerCountryName, state.peerCountry);
 
@@ -736,6 +1392,7 @@ async function handleMatched(msg) {
 
   setView('chatting');
   disarmSkip();
+  syncTranslateButton();
   setEncryptionIndicator('pending', 'Securing...');
   setComposerEnabled(false);
 
@@ -782,6 +1439,20 @@ async function handlePeerKey(msg) {
   }
 }
 
+function parseDecryptedPayload(decrypted, seq) {
+  if (decrypted.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(decrypted);
+      if (parsed && typeof parsed === 'object' && typeof parsed.k === 'string') {
+        return parsed;
+      }
+    } catch {
+      // Fall through to plain text compatibility
+    }
+  }
+  return { k: 'text', id: `p-${seq}`, text: decrypted };
+}
+
 async function handleEncryptedMessage(msg) {
   if (state.phase !== 'chatting') return;
 
@@ -794,12 +1465,38 @@ async function handleEncryptedMessage(msg) {
 
   try {
     const decrypted = await state.crypto.decryptText(msg);
-    const safeText = sanitizePlainText(decrypted).trim();
-    if (!safeText) return;
-    hidePeerTyping();
-    appendMessage('peer', safeText);
-    notifyTab('message');
-    playChime('message');
+    const payload = parseDecryptedPayload(decrypted, msg.seq);
+
+    if (payload.k === 'text') {
+      const safeText = sanitizePlainText(payload.text).trim();
+      if (!safeText) return;
+      const msgId =
+        typeof payload.id === 'string' && /^[a-z0-9_-]{1,24}$/i.test(payload.id)
+          ? payload.id
+          : `p-${msg.seq}`;
+      const replyTo =
+        payload.replyTo && typeof payload.replyTo === 'object'
+          ? {
+              id: typeof payload.replyTo.id === 'string' ? payload.replyTo.id : null,
+              snippet: sanitizePlainText(payload.replyTo.snippet, MAX_QUOTE_SNIPPET).trim(),
+            }
+          : null;
+
+      hidePeerTyping();
+      appendMessage({ id: msgId, sender: 'peer', text: safeText, replyTo });
+      notifyTab('message');
+      playChime('message');
+      return;
+    }
+
+    if (payload.k === 'react') {
+      handleIncomingReaction(payload);
+      return;
+    }
+
+    if (payload.k === 'rps_invite' || payload.k === 'rps_commit' || payload.k === 'rps_reveal') {
+      await handleIncomingRps(payload);
+    }
   } catch {
     showChatFeedback('Ignored an unreadable message.');
   }
@@ -809,6 +1506,8 @@ function handlePartnerLeft() {
   if (state.phase !== 'chatting') return;
   state.crypto.destroy();
   state.pendingEncryptedMessages = [];
+  clearReplyTarget();
+  closeOpenActionsRow();
   hidePeerTyping();
   resetLocalTyping();
   setComposerEnabled(false);
@@ -827,31 +1526,40 @@ async function handleSendMessage(event) {
   const text = sanitizePlainText(el.messageInput.value).trim();
   if (!text) return;
 
+  if (text.toLowerCase() === '/rps') {
+    el.messageInput.value = '';
+    autoResizeInput();
+    updateCharCounter();
+    await startRpsRound();
+    return;
+  }
+
   if (state.isTyping) {
     resetLocalTyping();
     sendJson({ type: 'typing', active: false });
   }
 
-  try {
-    const encrypted = await state.crypto.encryptText(text);
-    const sent = sendJson({
-      type: 'msg',
-      seq: encrypted.seq,
-      iv: encrypted.iv,
-      ct: encrypted.ct,
-    });
-    if (!sent) {
-      showChatFeedback('Could not send message.');
-      return;
-    }
-    appendMessage('self', text);
-    el.messageInput.value = '';
-    autoResizeInput();
-    updateCharCounter();
-    el.messageInput.focus({ preventScroll: true });
-  } catch {
-    showChatFeedback('Message could not be encrypted.');
+  state.localMsgCounter += 1;
+  const msgId = `${state.myRole || 'm'}-${state.localMsgCounter}`;
+  const replyTo = state.replyTarget
+    ? { id: state.replyTarget.id, snippet: state.replyTarget.snippet }
+    : null;
+
+  const envelope = { k: 'text', id: msgId, text };
+  if (replyTo) envelope.replyTo = replyTo;
+
+  const sent = await sendEncryptedEnvelope(envelope);
+  if (!sent) {
+    showChatFeedback('Could not send message.');
+    return;
   }
+
+  appendMessage({ id: msgId, sender: 'self', text, replyTo });
+  clearReplyTarget();
+  el.messageInput.value = '';
+  autoResizeInput();
+  updateCharCounter();
+  el.messageInput.focus({ preventScroll: true });
 }
 
 function handleSkipAction() {
@@ -925,8 +1633,11 @@ async function loadInitialCountry() {
       credentials: 'omit',
     });
     if (!response.ok) return;
-    const country = await response.json();
-    updateSelfCountry(country);
+    const data = await response.json();
+    if (typeof data.serverTranslate === 'boolean') {
+      state.serverTranslateAvailable = data.serverTranslate;
+    }
+    updateSelfCountry(data);
   } catch {
     updateSelfCountry({ code: 'XX', name: 'Unknown location' });
   }
@@ -946,11 +1657,13 @@ function init() {
     });
   }
 
-  // Default to system color preference (in-memory only, zero storage), toggleable anytime
-  const prefersDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const prefersDark = Boolean(
+    window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+  );
   applyTheme(prefersDark ? 'dark' : 'light');
 
   syncSoundButtons();
+  syncTranslateButton();
   setupMobileViewport();
   loadInitialCountry();
 
@@ -958,6 +1671,9 @@ function init() {
   el.btnCancelWait.addEventListener('click', leaveToLanding);
   el.btnSkip.addEventListener('click', handleSkipAction);
   el.btnLeave.addEventListener('click', leaveToLanding);
+  el.btnTranslate.addEventListener('click', toggleTranslate);
+  el.btnCancelReply.addEventListener('click', clearReplyTarget);
+  el.btnRps.addEventListener('click', startRpsRound);
   el.btnScrollBottom.addEventListener('click', scrollToBottom);
   el.composerForm.addEventListener('submit', handleSendMessage);
   el.messageInput.addEventListener('input', handleComposerInput);
@@ -985,6 +1701,11 @@ function init() {
 
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
+    if (state.replyTarget) {
+      event.preventDefault();
+      clearReplyTarget();
+      return;
+    }
     if (state.phase === 'chatting' || state.phase === 'ended') {
       event.preventDefault();
       handleSkipAction();
@@ -998,9 +1719,11 @@ function init() {
     if (state.skipArmed && !el.btnSkip.contains(event.target)) {
       disarmSkip();
     }
+    if (state.openActionsRow && !state.openActionsRow.contains(event.target)) {
+      closeOpenActionsRow();
+    }
   });
 
-  // Restore tab title and nudge pending reconnects when user returns to the tab or regains network
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       clearTabAlert();
@@ -1021,11 +1744,9 @@ function init() {
     }
   });
 
-  // Enforce text-only experience: ignore file/image drops anywhere on the page
   window.addEventListener('dragover', (event) => event.preventDefault());
   window.addEventListener('drop', (event) => event.preventDefault());
 
-  // Wipe volatile state cleanly when closing or leaving the page
   window.addEventListener('pagehide', () => {
     cancelReconnect();
     wipeConversation();

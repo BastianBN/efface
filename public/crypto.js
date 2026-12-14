@@ -1,7 +1,7 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-const HKDF_INFO = encoder.encode('passby-e2ee-v1');
+const HKDF_INFO = encoder.encode('efface-e2ee-v1');
 
 export function isCryptoSupported() {
   return Boolean(
@@ -148,7 +148,7 @@ export class EphemeralChatCrypto {
     this.sendSeq += 1;
     const seq = this.sendSeq;
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-    const aad = encoder.encode(`passby-v1:${this.role}:${seq}`);
+    const aad = encoder.encode(`efface-v1:${this.role}:${seq}`);
     const data = encoder.encode(plaintext);
 
     const ciphertext = await globalThis.crypto.subtle.encrypt(
@@ -177,7 +177,7 @@ export class EphemeralChatCrypto {
       throw new Error('Invalid IV length');
     }
     const ctBytes = base64ToBytes(ct);
-    const aad = encoder.encode(`passby-v1:${this.peerRole}:${seq}`);
+    const aad = encoder.encode(`efface-v1:${this.peerRole}:${seq}`);
 
     const plainBuffer = await globalThis.crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: ivBytes, additionalData: aad },

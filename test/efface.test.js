@@ -8,9 +8,11 @@ import {
   EphemeralIpGuard,
   isAllowedWebSocketOrigin,
   validateClientFrame,
+  validateTranslateBody,
 } from '../src/security.js';
 import { createAppServer } from '../src/server.js';
 import { EphemeralChatCrypto } from '../public/crypto.js';
+import { getLanguageForCountry } from '../public/translator.js';
 
 function createWsClient(url, origin) {
   return new Promise((resolve, reject) => {
@@ -213,6 +215,21 @@ describe('security validators and guards', () => {
     assert.equal(validateClientFrame(JSON.stringify({ type: 'msg', seq: 1, iv: badIv, ct: goodCt })), null);
     assert.ok(validateClientFrame(JSON.stringify({ type: 'msg', seq: 1, iv: goodIv, ct: goodCt })));
   });
+
+  it('validates optional translate requests and maps country flags to languages', () => {
+    assert.deepEqual(
+      validateTranslateBody(JSON.stringify({ text: 'Bonjour', targetLang: 'ja', sourceLang: 'fr' })),
+      { text: 'Bonjour', targetLang: 'ja', sourceLang: 'fr' }
+    );
+    assert.equal(validateTranslateBody(JSON.stringify({ text: '', targetLang: 'fr' })), null);
+    assert.equal(validateTranslateBody(JSON.stringify({ text: 'hi', targetLang: 'invalid_lang' })), null);
+    assert.equal(validateTranslateBody(JSON.stringify({ text: 'a'.repeat(1001), targetLang: 'fr' })), null);
+
+    assert.equal(getLanguageForCountry('FR').code, 'fr');
+    assert.equal(getLanguageForCountry('JP').code, 'ja');
+    assert.equal(getLanguageForCountry('BR').code, 'pt');
+    assert.equal(getLanguageForCountry('US').code, 'en');
+  });
 });
 
 describe('ephemeral browser E2EE crypto', () => {
@@ -331,7 +348,18 @@ describe('HTTP & WebSocket integration', () => {
       // 3. Country endpoint & self-hosted SVG flags (no-store, zero external CDN)
       const countryRes = await fetch(`${baseUrl}/api/country?country=FR`);
       assert.equal(countryRes.status, 200);
-      assert.deepEqual(await countryRes.json(), { code: 'FR', name: 'France' });
+      assert.deepEqual(await countryRes.json(), {
+        code: 'FR',
+        name: 'France',
+        serverTranslate: false,
+      });
+
+      const unconfiguredTr = await fetch(`${baseUrl}/api/translate`, {
+        method: 'POST',
+        headers: { Origin: baseUrl, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'Hello', targetLang: 'fr' }),
+      });
+      assert.equal(unconfiguredTr.status, 501);
 
       const frFlag = await fetch(`${baseUrl}/flags/FR.svg`);
       assert.equal(frFlag.status, 200);
@@ -492,7 +520,7 @@ describe('HTTP & WebSocket integration', () => {
         if (parsed.type === 'rate_limited') sawRateLimit = true;
       });
 
-      for (let seq = 1; seq <= 15; seq += 1) {
+      for (let seq = 1; seq <= 20; seq += 1) {
         if (sender.ws.readyState === WebSocket.OPEN) {
           sender.send({ type: 'msg', seq, iv, ct });
         }
@@ -502,11 +530,9 @@ describe('HTTP & WebSocket integration', () => {
       assert.equal(sawRateLimit, true);
       assert.equal(spamCloseCode, 1008);
       // Receiver stays connected cleanly with partner_left
-      const recvEvents = [];
       let foundPartnerLeft = false;
-      for (let i = 0; i < 12; i += 1) {
+      for (let i = 0; i < 16; i += 1) {
         const ev = await receiver.nextMessage();
-        recvEvents.push(ev.type);
         if (ev.type === 'partner_left') {
           foundPartnerLeft = true;
           break;
@@ -532,6 +558,49 @@ describe('HTTP & WebSocket integration', () => {
         }
       }
       assert.equal(saw429, true);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('serves optional /api/translate with origin checks and no-store headers when configured', async () => {
+    const app = await createAppServer({
+      isProduction: false,
+      allowDevOverride: true,
+      translateFn: async ({ text, targetLang }) => ({
+        translatedText: `[${targetLang}] ${text}`,
+        detectedSourceLang: 'ja',
+      }),
+    });
+
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const { port } = app.server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const cap = await (await fetch(`${baseUrl}/api/country?country=FR`)).json();
+      assert.equal(cap.serverTranslate, true);
+
+      // Cross-origin blocked
+      const cross = await fetch(`${baseUrl}/api/translate`, {
+        method: 'POST',
+        headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'こんにちは', targetLang: 'fr' }),
+      });
+      assert.equal(cross.status, 403);
+
+      // Same-origin succeeds with no-store
+      const okRes = await fetch(`${baseUrl}/api/translate`, {
+        method: 'POST',
+        headers: { Origin: baseUrl, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'こんにちは', targetLang: 'fr' }),
+      });
+      assert.equal(okRes.status, 200);
+      assert.ok(okRes.headers.get('cache-control').includes('no-store'));
+      assert.deepEqual(await okRes.json(), {
+        translatedText: '[fr] こんにちは',
+        detectedSourceLang: 'ja',
+      });
     } finally {
       await app.close();
     }

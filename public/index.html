@@ -4,21 +4,21 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="no-referrer">
-  <title>Passby — Ephemeral text chat</title>
+  <title>Efface — Ephemeral text chat</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <div class="horizon-backdrop" aria-hidden="true"></div>
 
-  <main class="shell" aria-label="Passby text chat">
+  <main class="shell" aria-label="Efface text chat">
 
     <!-- Landing View -->
     <section id="view-landing" class="view view-landing" aria-labelledby="landing-title">
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true"></span>
-          <span class="brand-name">Passby</span>
+          <span class="brand-name">Efface</span>
         </div>
 
         <div class="topbar-actions">
@@ -75,7 +75,7 @@
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true"></span>
-          <span class="brand-name">Passby</span>
+          <span class="brand-name">Efface</span>
         </div>
         <div class="topbar-actions">
           <button class="btn btn-icon btn-theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
@@ -139,6 +139,11 @@
               <path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a.75.75 0 0 0-.96-.94A7.5 7.5 0 1 0 17.14 13.56a.75.75 0 0 0-.94-.96Z" fill="currentColor"/>
             </svg>
           </button>
+          <button id="btn-translate" class="btn btn-icon btn-translate-toggle" type="button" aria-label="Enable auto-translation" aria-pressed="false" title="Auto-translate messages">
+            <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path d="M3.25 4.5a.75.75 0 0 1 .75-.75h2.25V2.75a.75.75 0 0 1 1.5 0v1H10a.75.75 0 0 1 0 1.5h-.56a9.6 9.6 0 0 1-1.73 3.45c.46.4.96.76 1.5 1.08a.75.75 0 1 1-.76 1.3 10.7 10.7 0 0 1-1.74-1.28 10.6 10.6 0 0 1-2.83 1.72.75.75 0 1 1-.56-1.39 9.1 9.1 0 0 0 2.3-1.39 9.2 9.2 0 0 1-1.35-2.06.75.75 0 0 1 1.33-.69c.3.57.67 1.1 1.1 1.59a8.1 8.1 0 0 0 1.24-2.33H4a.75.75 0 0 1-.75-.75Zm9.8 3.92a.75.75 0 0 1 1.4 0l2.8 7.25a.75.75 0 0 1-1.4.54l-.65-1.71h-2.9l-.65 1.71a.75.75 0 0 1-1.4-.54l2.8-7.25Zm.7 2.41-.89 2.32h1.78l-.89-2.32Z" fill="currentColor"/>
+            </svg>
+          </button>
           <button class="btn btn-icon btn-sound-toggle" type="button" aria-label="Mute notification sound" aria-pressed="true" title="Notification sound on">
             <svg class="icon-sound-on" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
               <path d="M9.5 4.2 5.6 7.5H3a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h2.6l3.9 3.3a.6.6 0 0 0 1-.46V4.66a.6.6 0 0 0-1-.46Zm3.6 2.5a.75.75 0 0 1 1.06.05 5 5 0 0 1 0 6.5.75.75 0 1 1-1.11-1.01 3.5 3.5 0 0 0 0-4.48.75.75 0 0 1 .05-1.06Zm2.2-2.1a.75.75 0 0 1 1.06.04 8 8 0 0 1 0 10.72.75.75 0 1 1-1.1-1.02 6.5 6.5 0 0 0 0-8.68.75.75 0 0 1 .04-1.06Z" fill="currentColor"/>
@@ -165,7 +170,22 @@
         <span id="chat-feedback" class="chat-feedback" role="status" aria-live="polite" hidden></span>
       </div>
 
+      <div id="reply-bar" class="reply-bar" hidden>
+        <div class="reply-bar-content">
+          <span id="reply-bar-author" class="reply-bar-author">Replying to Stranger</span>
+          <span id="reply-bar-snippet" class="reply-bar-snippet"></span>
+        </div>
+        <button id="btn-cancel-reply" class="btn btn-icon reply-bar-close" type="button" aria-label="Cancel reply" title="Cancel reply">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M4.22 4.22a.75.75 0 0 1 1.06 0L8 6.94l2.72-2.72a.75.75 0 1 1 1.06 1.06L9.06 8l2.72 2.72a.75.75 0 1 1-1.06 1.06L8 9.06l-2.72 2.72a.75.75 0 0 1-1.06-1.06L6.94 8 4.22 5.28a.75.75 0 0 1 0-1.06Z" fill="currentColor"/>
+          </svg>
+        </button>
+      </div>
+
       <form id="composer-form" class="composer" autocomplete="off">
+        <button id="btn-rps" class="btn btn-icon btn-rps" type="button" aria-label="Play Rock Paper Scissors" title="Play Rock, Paper, Scissors (/rps)" disabled>
+          <span aria-hidden="true">✊</span>
+        </button>
         <label class="sr-only" for="message-input">Message</label>
         <textarea
           id="message-input"
