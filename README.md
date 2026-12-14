@@ -34,9 +34,31 @@ npm test
 
 ## Production Deployment
 
-Serve behind HTTPS (e.g., Cloudflare, Caddy, Nginx, Fly.io, Render) because browsers require a Secure Context (`https://` or `localhost`) for Web Crypto API encryption.
+### Deploy with Docker (recommended)
 
-Environment variables:
+On any Linux VPS with Docker installed and your domain pointed at the server's IP:
+
+```bash
+git clone https://github.com/BastianBN/passby.git efface
+cd efface
+cp .env.example .env
+# Edit .env and set DOMAIN=your-domain.com
+docker compose up -d --build
+```
+
+`docker-compose.yml` runs:
+- **Efface** in a non-root container with a **read-only root filesystem** (`read_only: true`, `cap_drop: [ALL]`, `no-new-privileges: true`) on a private internal network (port `3000` is never exposed publicly).
+- **Caddy** on ports `80`/`443` for automatic Let's Encrypt HTTPS and WebSocket proxying, with zero HTTP access logs by default.
+
+To update later:
+
+```bash
+git pull && docker compose up -d --build
+```
+
+### Environment Variables
+
+Serve behind HTTPS (e.g., Caddy, Cloudflare, Nginx, Fly.io, Render) because browsers require a Secure Context (`https://` or `localhost`) for Web Crypto API encryption.
 
 - `NODE_ENV=production` — Disables local `?country=` dev overrides and binds to `0.0.0.0` by default.
 - `PORT=3000` — Listening port.

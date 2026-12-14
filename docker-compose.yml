@@ -1,0 +1,49 @@
+services:
+  efface:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      TRUST_PROXY: "true"
+      ENABLE_HSTS: "true"
+      ALLOWED_ORIGINS: "https://${DOMAIN}"
+      DEEPL_API_KEY: "${DEEPL_API_KEY:-}"
+      LIBRETRANSLATE_URL: "${LIBRETRANSLATE_URL:-}"
+      LIBRETRANSLATE_API_KEY: "${LIBRETRANSLATE_API_KEY:-}"
+    networks:
+      - internal
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      efface:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: "${DOMAIN}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
