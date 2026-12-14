@@ -105,6 +105,90 @@ export class MessageTranslator {
     );
   }
 
+  /**
+   * Pick the primary expected source language for probing/warming up a chat pair.
+   */
+  resolveDefaultSourceLang(targetLang, peerCountryCode) {
+    const targetBase = baseLang(targetLang);
+    const peerLang = peerCountryCode && COUNTRY_TO_LANG[peerCountryCode.toUpperCase()]
+      ? COUNTRY_TO_LANG[peerCountryCode.toUpperCase()]
+      : null;
+
+    if (peerLang && baseLang(peerLang) !== targetBase) {
+      return peerLang;
+    }
+    return targetBase === 'en' ? 'fr' : 'en';
+  }
+
+  /**
+   * Probe true browser readiness for a language pair:
+   * returns 'available' | 'downloadable' | 'downloading' | 'unavailable'.
+   */
+  async probeAvailability({ targetLang, peerCountryCode }) {
+    if (!this.hasLocalEngine() || !targetLang) return 'unavailable';
+    const sourceLang = this.resolveDefaultSourceLang(targetLang, peerCountryCode);
+    const pairKey = `${sourceLang}->${targetLang}`;
+    if (this.localTranslators.has(pairKey)) return 'available';
+
+    try {
+      if (typeof globalThis.Translator.availability === 'function') {
+        const status = await withTimeout(
+          globalThis.Translator.availability({
+            sourceLanguage: sourceLang,
+            targetLanguage: targetLang,
+          }),
+          2500
+        );
+        if (
+          status === 'available' ||
+          status === 'downloadable' ||
+          status === 'downloading'
+        ) {
+          return status;
+        }
+        return 'unavailable';
+      }
+      return 'unavailable';
+    } catch {
+      return 'unavailable';
+    }
+  }
+
+  /**
+   * Must be invoked directly inside a user click gesture when status is 'downloadable'
+   * so Chromium allows downloading the on-device language pack.
+   */
+  async warmUp({ targetLang, peerCountryCode, onProgress }) {
+    if (!this.hasLocalEngine() || !targetLang) return false;
+    const sourceLang = this.resolveDefaultSourceLang(targetLang, peerCountryCode);
+    const pairKey = `${sourceLang}->${targetLang}`;
+    if (this.localTranslators.has(pairKey)) return true;
+
+    try {
+      const createOpts = {
+        sourceLanguage: sourceLang,
+        targetLanguage: targetLang,
+      };
+      if (typeof onProgress === 'function') {
+        createOpts.monitor = (m) => {
+          m.addEventListener('downloadprogress', (e) => {
+            if (typeof e.loaded === 'number') {
+              onProgress(Math.min(100, Math.max(0, Math.round(e.loaded * 100))));
+            }
+          });
+        };
+      }
+
+      // Start Translator.create synchronously to preserve userActivation
+      const instance = await withTimeout(globalThis.Translator.create(createOpts), 15_000);
+      this.localTranslators.set(pairKey, instance);
+      return true;
+    } catch {
+      this.localTranslators.delete(pairKey);
+      return false;
+    }
+  }
+
   async #detectLocalLanguage(text) {
     if (
       typeof globalThis.LanguageDetector !== 'function' ||
@@ -165,7 +249,7 @@ export class MessageTranslator {
     try {
       let instance = this.localTranslators.get(pairKey);
       if (!instance) {
-        let status = 'available';
+        let status = 'unavailable';
         if (typeof globalThis.Translator.availability === 'function') {
           status = await withTimeout(
             globalThis.Translator.availability({
@@ -177,7 +261,6 @@ export class MessageTranslator {
         }
         if (status === 'unavailable') return { unavailable: true };
         if (status !== 'available' && !allowDownload) {
-          // Downloading a new language pack requires a direct user click gesture in Chromium
           return { needsUserActivation: true };
         }
         instance = await withTimeout(
@@ -185,7 +268,7 @@ export class MessageTranslator {
             sourceLanguage: sourceLang,
             targetLanguage: targetLang,
           }),
-          8000
+          15_000
         );
         this.localTranslators.set(pairKey, instance);
       }

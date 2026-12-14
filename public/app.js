@@ -49,6 +49,15 @@ const el = {
   btnLeave: document.getElementById('btn-leave'),
   soundButtons: Array.from(document.querySelectorAll('.btn-sound-toggle')),
   themeButtons: Array.from(document.querySelectorAll('.btn-theme-toggle')),
+  paletteDock: document.getElementById('palette-dock'),
+  paletteSwatches: Array.from(document.querySelectorAll('.palette-swatch')),
+  paletteTriggers: Array.from(document.querySelectorAll('.btn-palette-trigger')),
+  horizonBackdrop: document.querySelector('.horizon-backdrop'),
+
+  rpsScoreboard: document.getElementById('rps-scoreboard'),
+  rpsScoreboardRecord: document.getElementById('rps-scoreboard-record'),
+  rpsScoreboardDraws: document.getElementById('rps-scoreboard-draws'),
+  btnRpsRematch: document.getElementById('btn-rps-rematch'),
 
   messageList: document.getElementById('message-list'),
   btnScrollBottom: document.getElementById('btn-scroll-bottom'),
@@ -86,10 +95,13 @@ const state = {
     round: 0,
     myScore: 0,
     peerScore: 0,
+    draws: 0,
     active: null,
   },
 
   // On-device translation state (memory-only, hidden automatically on unsupported browsers)
+  translateAvailability: 'unavailable', // 'unavailable' | 'downloadable' | 'downloading' | 'available'
+  translateBusy: false,
   translateEnabled: false,
   translateUserTouched: false,
 
@@ -108,8 +120,10 @@ const state = {
   reconnectTimer: null,
   reconnectAttempts: 0,
 
-  // Tab alerts, theme & synthesized audio chime (memory-only, zero persistence)
+  // Tab alerts, theme, palette & synthesized audio chime (memory-only, zero persistence)
   theme: 'light',
+  palette: 'amber',
+  paletteOpen: false,
   soundEnabled: true,
   audioCtx: null,
   unreadTabCount: 0,
@@ -237,20 +251,26 @@ function armSkip() {
 // --- On-Device Translation Toggle & Auto-Translation ---
 
 function syncTranslateButton() {
-  const supported = state.translator.hasLocalEngine();
-  el.btnTranslate.hidden = !supported;
+  const status = state.translateAvailability;
+  const visible = status === 'available' || status === 'downloadable' || status === 'downloading';
+  el.btnTranslate.hidden = !visible;
 
-  if (!supported) {
+  if (!visible) {
     state.translateEnabled = false;
+    el.btnTranslate.setAttribute('aria-pressed', 'false');
     el.messageList.classList.add('is-translations-hidden');
     return;
   }
 
-  const target = getLanguageForCountry(state.selfCountry.code);
-  if (!state.translateUserTouched) {
+  // Never show the button as enabled unless the local language pack is actually ready
+  if (status !== 'available') {
+    state.translateEnabled = false;
+  } else if (!state.translateUserTouched) {
     state.translateEnabled = true;
   }
 
+  const target = getLanguageForCountry(state.selfCountry.code);
+  el.btnTranslate.disabled = state.translateBusy;
   el.btnTranslate.setAttribute('aria-pressed', String(state.translateEnabled));
   el.btnTranslate.setAttribute(
     'aria-label',
@@ -258,16 +278,49 @@ function syncTranslateButton() {
       ? `Disable on-device translation to ${target.name}`
       : `Enable on-device translation to ${target.name}`
   );
-  el.btnTranslate.title = state.translateEnabled
-    ? `On-device translation to ${target.name} (on)`
-    : `On-device translation to ${target.name} (off)`;
+  el.btnTranslate.title = state.translateBusy
+    ? `Preparing ${target.name} language pack...`
+    : state.translateEnabled
+      ? `On-device translation to ${target.name} (on)`
+      : status === 'downloadable'
+        ? `Enable on-device translation to ${target.name} (downloads language pack)`
+        : `On-device translation to ${target.name} (off)`;
 
   el.messageList.classList.toggle('is-translations-hidden', !state.translateEnabled);
 }
 
+async function refreshTranslationAvailability() {
+  const sessionGen = state.crypto.generation;
+  if (!state.translator.hasLocalEngine()) {
+    state.translateAvailability = 'unavailable';
+    syncTranslateButton();
+    return;
+  }
+
+  const target = getLanguageForCountry(state.selfCountry.code);
+  const status = await state.translator.probeAvailability({
+    targetLang: target.code,
+    peerCountryCode: state.peerCountry.code,
+  });
+
+  if (sessionGen !== state.crypto.generation) return;
+
+  state.translateAvailability = status;
+  syncTranslateButton();
+
+  // If pack is already installed and translation is enabled, translate any peer messages received while probing
+  if (status === 'available' && state.translateEnabled) {
+    for (const record of state.messages.values()) {
+      if (record.sender === 'peer' && !record.translated) {
+        translateMessageRecord(record);
+      }
+    }
+  }
+}
+
 async function translateMessageRecord(record, { allowDownload = false } = {}) {
   if (!record || record.sender !== 'peer' || record.translated || record.translating) return;
-  if (!state.translateEnabled || !state.translator.hasLocalEngine()) return;
+  if (!state.translateEnabled || state.translateAvailability !== 'available') return;
 
   const target = getLanguageForCountry(state.selfCountry.code);
   const targetLang = target.code;
@@ -303,12 +356,6 @@ async function translateMessageRecord(record, { allowDownload = false } = {}) {
       record.translated = Boolean(result?.skippedSameLang);
       record.translationEl?.remove();
       record.translationEl = null;
-      if (result?.needsUserActivation && !allowDownload) {
-        showChatFeedback(
-          `Click the translate icon once to download the ${target.name} language pack on your device.`,
-          4500
-        );
-      }
     }
   } catch {
     record.translationEl?.remove();
@@ -318,22 +365,60 @@ async function translateMessageRecord(record, { allowDownload = false } = {}) {
   }
 }
 
-function toggleTranslate() {
-  if (!state.translator.hasLocalEngine()) return;
+async function toggleTranslate() {
+  if (state.translateBusy || state.translateAvailability === 'unavailable') return;
   state.translateUserTouched = true;
-  state.translateEnabled = !state.translateEnabled;
-  syncTranslateButton();
 
   const target = getLanguageForCountry(state.selfCountry.code);
+
+  // Turning OFF
   if (state.translateEnabled) {
-    showChatFeedback(`Translating messages locally to ${target.name}.`, 2400);
-    for (const record of state.messages.values()) {
-      if (record.sender === 'peer' && !record.translated) {
-        translateMessageRecord(record, { allowDownload: true });
-      }
-    }
-  } else {
+    state.translateEnabled = false;
+    syncTranslateButton();
     showChatFeedback('Translation paused.', 2000);
+    return;
+  }
+
+  // Turning ON: if language pack still needs download, start immediately inside this click gesture
+  if (state.translateAvailability !== 'available') {
+    const sessionGen = state.crypto.generation;
+    state.translateBusy = true;
+    syncTranslateButton();
+    showChatFeedback(`Loading ${target.name} language pack on your device...`, 0);
+
+    const ready = await state.translator.warmUp({
+      targetLang: target.code,
+      peerCountryCode: state.peerCountry.code,
+      onProgress: (pct) => {
+        if (sessionGen === state.crypto.generation && state.translateBusy) {
+          showChatFeedback(`Downloading ${target.name} language pack (${pct}%)...`, 0);
+        }
+      },
+    });
+
+    if (sessionGen !== state.crypto.generation) {
+      state.translateBusy = false;
+      return;
+    }
+
+    state.translateBusy = false;
+    if (!ready) {
+      state.translateEnabled = false;
+      syncTranslateButton();
+      showChatFeedback('Could not load on-device translation in this browser.', 4000);
+      return;
+    }
+    state.translateAvailability = 'available';
+  }
+
+  state.translateEnabled = true;
+  syncTranslateButton();
+  showChatFeedback(`Translating messages locally to ${target.name}.`, 2400);
+
+  for (const record of state.messages.values()) {
+    if (record.sender === 'peer' && !record.translated) {
+      translateMessageRecord(record);
+    }
   }
 }
 
@@ -433,8 +518,48 @@ function applyTheme(nextTheme) {
   }
 }
 
+const ALLOWED_PALETTES = new Set(['amber', 'coral', 'sage', 'ocean', 'mulberry', 'ink']);
+
+function triggerHorizonBloom() {
+  if (!el.horizonBackdrop) return;
+  el.horizonBackdrop.classList.remove('is-blooming');
+  void el.horizonBackdrop.offsetWidth;
+  el.horizonBackdrop.classList.add('is-blooming');
+}
+
+function applyPalette(nextPalette, { animate = false } = {}) {
+  const chosen = ALLOWED_PALETTES.has(nextPalette) ? nextPalette : 'amber';
+  const changed = state.palette !== chosen;
+  state.palette = chosen;
+  document.documentElement.dataset.palette = chosen;
+
+  for (const btn of el.paletteSwatches) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.palette === chosen));
+  }
+
+  if (animate && changed) {
+    triggerHorizonBloom();
+  }
+}
+
+function setPalettePopoverOpen(open) {
+  state.paletteOpen = Boolean(open);
+  if (el.paletteDock) {
+    el.paletteDock.classList.toggle('is-open', state.paletteOpen);
+  }
+  for (const btn of el.paletteTriggers) {
+    btn.setAttribute('aria-expanded', String(state.paletteOpen));
+  }
+}
+
 function toggleTheme() {
   applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+  triggerHorizonBloom();
+  for (const btn of el.themeButtons) {
+    btn.classList.remove('is-flipped');
+    void btn.offsetWidth;
+    btn.classList.add('is-flipped');
+  }
 }
 
 function syncSoundButtons() {
@@ -665,6 +790,32 @@ function decideRpsWinner(mine, peer) {
   return 'lose';
 }
 
+function updateRpsScoreboard({ bump = false } = {}) {
+  const hasPlayed = state.rps.round > 0;
+  el.rpsScoreboard.hidden = !hasPlayed;
+  if (!hasPlayed) return;
+
+  el.rpsScoreboardRecord.textContent = `You ${state.rps.myScore} – ${state.rps.peerScore} Stranger`;
+  if (bump) {
+    el.rpsScoreboardRecord.classList.remove('is-bumped');
+    void el.rpsScoreboardRecord.offsetWidth;
+    el.rpsScoreboardRecord.classList.add('is-bumped');
+  }
+
+  if (state.rps.draws > 0) {
+    el.rpsScoreboardDraws.textContent =
+      state.rps.draws === 1 ? '1 draw' : `${state.rps.draws} draws`;
+    el.rpsScoreboardDraws.hidden = false;
+  } else {
+    el.rpsScoreboardDraws.hidden = true;
+  }
+
+  const inProgress = Boolean(state.rps.active && !state.rps.active.finished);
+  const canRematch = state.phase === 'chatting' && state.crypto.isReady() && !inProgress;
+  el.btnRpsRematch.disabled = !canRematch;
+  el.btnRpsRematch.textContent = inProgress ? `Round ${state.rps.round}` : 'Next round';
+}
+
 function createRpsCard(round) {
   const card = document.createElement('div');
   card.className = 'rps-card';
@@ -764,6 +915,7 @@ function ensureRpsRound(round) {
     finished: false,
     ui,
   };
+  updateRpsScoreboard();
   return state.rps.active;
 }
 
@@ -815,8 +967,10 @@ async function tryFinalizeRps(game) {
   const outcome = decideRpsWinner(game.myChoice, game.peerChoice);
   if (outcome === 'win') state.rps.myScore += 1;
   else if (outcome === 'lose') state.rps.peerScore += 1;
+  else state.rps.draws += 1;
 
   game.ui.score.textContent = `Score ${state.rps.myScore}–${state.rps.peerScore}`;
+  updateRpsScoreboard({ bump: true });
   game.ui.status.hidden = true;
 
   game.ui.resultRow.replaceChildren();
@@ -1078,7 +1232,11 @@ function wipeConversation() {
   state.pendingEncryptedMessages = [];
   state.messages.clear();
   state.localMsgCounter = 0;
-  state.rps = { round: 0, myScore: 0, peerScore: 0, active: null };
+  state.rps = { round: 0, myScore: 0, peerScore: 0, draws: 0, active: null };
+  state.translateAvailability = 'unavailable';
+  state.translateBusy = false;
+  updateRpsScoreboard();
+  syncTranslateButton();
   clearReplyTarget();
   closeOpenActionsRow();
   hidePeerTyping();
@@ -1237,6 +1395,7 @@ function openSocketAndJoin({ isReconnect = false } = {}) {
       setComposerEnabled(false);
       setView('ended');
       disarmSkip();
+      updateRpsScoreboard();
       setEncryptionIndicator('ended', 'Connection interrupted');
       appendEndedCard('Connection interrupted. Nothing was saved.');
       notifyTab('leave');
@@ -1416,6 +1575,7 @@ async function handlePeerKey(msg) {
     if (state.phase !== 'chatting' || !state.crypto.isReady()) return;
     setEncryptionIndicator('secure', 'End-to-end encrypted');
     setComposerEnabled(true);
+    refreshTranslationAvailability();
 
     const queued = state.pendingEncryptedMessages;
     state.pendingEncryptedMessages = [];
@@ -1503,6 +1663,7 @@ function handlePartnerLeft() {
   setComposerEnabled(false);
   setView('ended');
   disarmSkip();
+  updateRpsScoreboard();
   setEncryptionIndicator('ended', 'Disconnected');
   appendEndedCard('Stranger left. Nothing was saved.');
   notifyTab('leave');
@@ -1648,6 +1809,7 @@ function init() {
     window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
   );
   applyTheme(prefersDark ? 'dark' : 'light');
+  applyPalette('amber');
 
   syncSoundButtons();
   syncTranslateButton();
@@ -1661,6 +1823,7 @@ function init() {
   el.btnTranslate.addEventListener('click', toggleTranslate);
   el.btnCancelReply.addEventListener('click', clearReplyTarget);
   el.btnRps.addEventListener('click', startRpsRound);
+  el.btnRpsRematch.addEventListener('click', startRpsRound);
   el.btnScrollBottom.addEventListener('click', scrollToBottom);
   el.composerForm.addEventListener('submit', handleSendMessage);
   el.messageInput.addEventListener('input', handleComposerInput);
@@ -1671,6 +1834,20 @@ function init() {
 
   for (const btn of el.themeButtons) {
     btn.addEventListener('click', toggleTheme);
+  }
+
+  for (const btn of el.paletteSwatches) {
+    btn.addEventListener('click', () => {
+      applyPalette(btn.dataset.palette, { animate: true });
+      setPalettePopoverOpen(false);
+    });
+  }
+
+  for (const btn of el.paletteTriggers) {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setPalettePopoverOpen(!state.paletteOpen);
+    });
   }
 
   el.messageList.addEventListener('scroll', () => {
@@ -1688,6 +1865,11 @@ function init() {
 
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
+    if (state.paletteOpen) {
+      event.preventDefault();
+      setPalettePopoverOpen(false);
+      return;
+    }
     if (state.replyTarget) {
       event.preventDefault();
       clearReplyTarget();
@@ -1708,6 +1890,14 @@ function init() {
     }
     if (state.openActionsRow && !state.openActionsRow.contains(event.target)) {
       closeOpenActionsRow();
+    }
+    if (
+      state.paletteOpen &&
+      el.paletteDock &&
+      !el.paletteDock.contains(event.target) &&
+      !el.paletteTriggers.some((b) => b.contains(event.target))
+    ) {
+      setPalettePopoverOpen(false);
     }
   });
 

@@ -32,11 +32,13 @@ To simulate two different countries while testing on `localhost` (disabled when 
 npm test
 ```
 
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for a full file-by-file code walkthrough, protocol overview, and security threat model.
+
 ## Production Deployment
 
 ### Deploy with Docker (recommended)
 
-See [DEPLOY.md](./DEPLOY.md) for the full domain + OVHcloud VPS step-by-step walkthrough. Quick start on any Linux VPS with Docker installed:
+See [DEPLOY.md](./DEPLOY.md) for the full domain + Amazon Lightsail (cost-capped & hardened) walkthrough. Quick start on any Linux VPS with Docker installed:
 
 ```bash
 git clone https://github.com/BastianBN/passby.git efface
