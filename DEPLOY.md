@@ -145,7 +145,7 @@ newgrp docker
 Clone the repo, set your domain in `.env`, and start Efface + Caddy:
 
 ```bash
-git clone https://github.com/BastianBN/passby.git efface
+git clone https://github.com/BastianBN/efface.git efface
 cd efface
 cp .env.example .env
 nano .env

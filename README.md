@@ -41,7 +41,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for a full file-by-file code walkthroug
 See [DEPLOY.md](./DEPLOY.md) for the full domain + Amazon Lightsail (cost-capped & hardened) walkthrough. Quick start on any Linux VPS with Docker installed:
 
 ```bash
-git clone https://github.com/BastianBN/passby.git efface
+git clone https://github.com/BastianBN/efface.git efface
 cd efface
 cp .env.example .env
 # Edit .env and set DOMAIN=your-domain.com
